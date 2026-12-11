@@ -1,0 +1,1181 @@
+import React, { useState } from 'react';
+import { getNodePortsWorld } from '../../simulator/portUtils';
+
+/**
+ * Industrial SVG Renderer for all P&ID Equipment Nodes.
+ * Supports full rotation (click rotate handle for +90°, or drag rotate handle smoothly),
+ * magnetic Miro-style connection port handles, validation alert pulsing,
+ * multi-selection highlight, and crisp light/dark theme adaptation.
+ */
+export default function PidNodeSvg({
+  node,
+  state,
+  selected,
+  showRotateHandle = true,
+  isWiringActive = false,
+  sensingDrawMode = false,
+  bomHighlighted = false,
+  snappedPortKey = null,
+  validationTone = null, // 'error' | 'warning' | null
+  playing,
+  isDark = false,
+  onPointerDown,
+  onClick,
+  onDoubleClick,
+  onRotatePointerDown,
+  onPortPointerDown,
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [hoveredPortId, setHoveredPortId] = useState(null);
+  const st = state || {
+    pressurized: false,
+    pressureIn: 0,
+    pressureOut: 0,
+    flowStd: 0,
+    flowLine: 0,
+    status: 'isolated',
+    venting: false,
+    tripped: false,
+  };
+
+  const hasFlow = playing && st.flowStd > 0;
+  const rotation = Number(node.rotation) || 0;
+  const rotTransform = rotation ? `rotate(${rotation})` : undefined;
+
+  const palette = isDark
+    ? {
+        surface: '#111827',
+        surfaceSoft: '#1E293B',
+        ink: '#F8FAFC',
+        inkMuted: '#94A3B8',
+        strokeNeutral: '#94A3B8',
+        outline: '#334155',
+        inletBg: '#172554',
+        inletText: '#93C5FD',
+        inletStroke: '#60A5FA',
+        regBg: '#064E3B',
+        regText: '#6EE7B7',
+        regStroke: '#34D399',
+        warnBg: '#451A03',
+        warnText: '#FCD34D',
+        warnStroke: '#F59E0B',
+        errBg: '#450A0A',
+        errText: '#FCA5A5',
+        errStroke: '#EF4444',
+        closedStroke: '#64748B',
+      }
+    : {
+        surface: '#FFFFFF',
+        surfaceSoft: '#F1F5F9',
+        ink: '#0F172A',
+        inkMuted: '#475569',
+        strokeNeutral: '#475569',
+        outline: '#E2E8F0',
+        inletBg: '#EFF6FF',
+        inletText: '#1E40AF',
+        inletStroke: '#2563EB',
+        regBg: '#ECFDF5',
+        regText: '#065F46',
+        regStroke: '#059669',
+        warnBg: '#FFFBEB',
+        warnText: '#92400E',
+        warnStroke: '#D97706',
+        errBg: '#FEF2F2',
+        errText: '#991B1B',
+        errStroke: '#DC2626',
+        closedStroke: '#94A3B8',
+      };
+
+  // Local port offsets (world coordinates converted back to node-local space)
+  const localPorts =
+    hovered || selected || isWiringActive || sensingDrawMode
+      ? getNodePortsWorld(node)
+          .filter((p) => {
+            // In Sensing Draw Mode, highlight sensing ports cleanly (only show pipe ports on hover)
+            if (sensingDrawMode && !hovered && !selected) {
+              return p.kind === 'sensing';
+            }
+            return true;
+          })
+          .map((p) => ({
+            ...p,
+            lx: p.x - node.x,
+            ly: p.y - node.y,
+          }))
+      : [];
+
+  // Rendered LAST inside each node so port handles & rotate button always sit on top
+  const renderSelectionOverlay = (w, h, offsetY = 0) => {
+    const x = -w / 2 - 6;
+    const y = -h / 2 - 6 + offsetY;
+    const boxW = w + 12;
+    const boxH = h + 12;
+
+    return (
+      <g>
+        {/* BOM Row Click Highlight Ring */}
+        {bomHighlighted && (
+          <rect
+            x={x - 4}
+            y={y - 4}
+            width={boxW + 8}
+            height={boxH + 8}
+            rx="10"
+            fill="rgba(37, 99, 235, 0.12)"
+            stroke="#2563EB"
+            strokeWidth="2.5"
+            className="node-alert-pulse"
+            pointerEvents="none"
+          />
+        )}
+
+        {/* Validation Error / Warning Pulse Ring */}
+        {validationTone && (
+          <rect
+            x={x - 3}
+            y={y - 3}
+            width={boxW + 6}
+            height={boxH + 6}
+            rx="10"
+            fill="none"
+            stroke={validationTone === 'error' ? palette.errStroke : palette.warnStroke}
+            strokeWidth="2.5"
+            className="node-alert-pulse"
+            pointerEvents="none"
+          />
+        )}
+
+        {selected && (
+          <rect
+            x={x}
+            y={y}
+            width={boxW}
+            height={boxH}
+            rx="8"
+            fill="none"
+            stroke={palette.inletStroke}
+            strokeWidth="2"
+            strokeDasharray="4 3"
+            pointerEvents="none"
+          />
+        )}
+
+        {/* On-Canvas Rotate Handle */}
+        {selected && showRotateHandle && !isWiringActive && !sensingDrawMode && onRotatePointerDown && (
+          <g
+            transform={`translate(${x + boxW}, ${y})`}
+            className="pid-node-interactive"
+            style={{ pointerEvents: 'all' }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onRotatePointerDown(e, node);
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <title>Click to rotate +90°, or drag to rotate freely (Shortcut: R)</title>
+            <circle cx="0" cy="0" r="15" fill="transparent" />
+            <circle
+              cx="0"
+              cy="0"
+              r="10"
+              fill={palette.inletStroke}
+              stroke={palette.surface}
+              strokeWidth="1.5"
+            />
+            <path
+              d="M 3.8 -1.5 A 4.2 4.2 0 1 0 3.2 2.8 M 3.8 -4.2 L 3.8 -1.1 L 0.8 -1.3"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          </g>
+        )}
+
+        {/* Miro-Style Magnetic Port Handles (Blue = Pipe, Amber = Sensing) */}
+        {localPorts.map((port) => {
+          const portKey = `${node.id}:${port.id}`;
+          const isSnapped = snappedPortKey === portKey;
+          const isPortHover = hoveredPortId === port.id;
+          const isSensingPort = port.kind === 'sensing';
+          const isSmallFitting = node.type === 'tee';
+          const baseR = isSensingPort ? 3.8 : isSmallFitting ? 3.5 : 4.5;
+          const r = isSnapped ? 6 : isPortHover ? baseR + 1.5 : baseR;
+          const hitR = isSmallFitting ? 6.5 : 8.5;
+          const fillCol = isSnapped
+            ? '#059669'
+            : isSensingPort
+            ? '#D97706'
+            : '#2563EB';
+
+          return (
+            <g
+              key={portKey}
+              transform={`translate(${port.lx.toFixed(1)}, ${port.ly.toFixed(1)})`}
+              style={{ cursor: 'crosshair', pointerEvents: 'all' }}
+              onPointerEnter={() => setHoveredPortId(port.id)}
+              onPointerLeave={() => setHoveredPortId(null)}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onPortPointerDown?.(e, node, port);
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <title>
+                {isSensingPort
+                  ? `${port.id === 'sensingTop' ? 'Top' : 'Bottom'} Sensing Port (10D Impulse)`
+                  : 'Drag from port to wire pipe'}
+              </title>
+              <circle cx="0" cy="0" r={hitR} fill="transparent" />
+              {isSnapped && (
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="10"
+                  fill="none"
+                  stroke="#059669"
+                  strokeWidth="2.2"
+                  className="port-snap-pulse"
+                />
+              )}
+              <circle
+                cx="0"
+                cy="0"
+                r={r}
+                fill={fillCol}
+                stroke="#FFFFFF"
+                strokeWidth="1.6"
+              />
+            </g>
+          );
+        })}
+      </g>
+    );
+  };
+
+  const commonProps = {
+    transform: `translate(${node.x}, ${node.y})`,
+    className: 'pid-node-interactive',
+    onPointerEnter: () => setHovered(true),
+    onPointerLeave: () => setHovered(false),
+    onPointerDown: (e) => onPointerDown?.(e, node),
+    onClick: (e) => onClick?.(e, node),
+    onDoubleClick: (e) => onDoubleClick?.(e, node),
+  };
+
+  switch (node.type) {
+    case 'drs':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <rect
+              x="-46"
+              y="-32"
+              width="92"
+              height="64"
+              rx="6"
+              fill={palette.surface}
+              stroke={palette.inletStroke}
+              strokeWidth="2"
+            />
+          </g>
+          <text
+            x="0"
+            y="-10"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10.5"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label}
+          </text>
+          <text
+            x="0"
+            y="6"
+            textAnchor="middle"
+            fontFamily="JetBrains Mono"
+            fontSize="10.5"
+            fontWeight="600"
+            fill={palette.inletStroke}
+          >
+            {node.sublabel}
+          </text>
+          <rect x="-32" y="12" width="64" height="14" rx="3" fill={palette.inletBg} />
+          <text
+            x="0"
+            y="22"
+            textAnchor="middle"
+            fontFamily="JetBrains Mono"
+            fontSize="10"
+            fill={palette.inletText}
+          >
+            {st.pressureIn.toFixed(1)} psig
+          </text>
+          {renderSelectionOverlay(92, 64)}
+        </g>
+      );
+
+    case 'ij':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <rect
+              x="-10"
+              y="-16"
+              width="20"
+              height="32"
+              rx="3"
+              fill={palette.warnBg}
+              stroke={palette.warnStroke}
+              strokeWidth="1.5"
+            />
+            <line
+              x1="0"
+              y1="-16"
+              x2="0"
+              y2="16"
+              stroke={palette.warnStroke}
+              strokeWidth="1.5"
+            />
+          </g>
+          <text
+            x="0"
+            y="34"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.inkMuted}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(36, 38)}
+        </g>
+      );
+
+    case 'pg': {
+      const maxScale = node.maxScale || 100;
+      const ratio = Math.min(1, Math.max(0, st.pressureOut / maxScale));
+      const angleDeg = -135 + ratio * 270;
+      const rad = ((angleDeg - 90) * Math.PI) / 180;
+      const nx = Math.cos(rad) * 12;
+      const ny = Math.sin(rad) * 12;
+      const isInlet = node.zone === 'inlet';
+      const strokeAccent = isInlet ? palette.inletStroke : palette.regStroke;
+      const pillBg = isInlet ? palette.inletBg : palette.regBg;
+      const pillText = isInlet ? palette.inletText : palette.regText;
+
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <circle
+              cx="0"
+              cy="0"
+              r="20"
+              fill={palette.surface}
+              stroke={palette.ink}
+              strokeWidth="2"
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="16"
+              fill={palette.surfaceSoft}
+              stroke={palette.outline}
+              strokeWidth="1"
+            />
+            <line
+              x1="0"
+              y1="0"
+              x2={nx.toFixed(1)}
+              y2={ny.toFixed(1)}
+              stroke={strokeAccent}
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <circle cx="0" cy="0" r="2.5" fill={palette.ink} />
+          </g>
+          <rect
+            x="-32"
+            y="-38"
+            width="64"
+            height="16"
+            rx="8"
+            fill={pillBg}
+            stroke={strokeAccent}
+            strokeWidth="1"
+          />
+          <text
+            x="0"
+            y="-27"
+            textAnchor="middle"
+            fontFamily="JetBrains Mono"
+            fontSize="10"
+            fontWeight="600"
+            fill={pillText}
+          >
+            {st.pressureOut.toFixed(1)} psig
+          </text>
+          {renderSelectionOverlay(44, 48)}
+        </g>
+      );
+    }
+
+    case 'bv': {
+      const isOpen = node.isOpen !== false;
+      const accent = !isOpen
+        ? palette.closedStroke
+        : node.zone === 'inlet'
+        ? palette.inletStroke
+        : palette.regStroke;
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <polygon
+              points="-18,-12 0,0 -18,12"
+              fill={palette.surface}
+              stroke={accent}
+              strokeWidth="2"
+            />
+            <polygon
+              points="18,-12 0,0 18,12"
+              fill={palette.surface}
+              stroke={accent}
+              strokeWidth="2"
+            />
+            <circle cx="0" cy="0" r="4.5" fill={accent} />
+            <line
+              x1="0"
+              y1="-14"
+              x2="0"
+              y2="-5"
+              stroke={palette.ink}
+              strokeWidth="2"
+            />
+            {isOpen ? (
+              <line
+                x1="-12"
+                y1="-14"
+                x2="12"
+                y2="-14"
+                stroke={palette.ink}
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+            ) : (
+              <line
+                x1="0"
+                y1="-22"
+                x2="0"
+                y2="-6"
+                stroke={palette.errStroke}
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+            )}
+          </g>
+          <text
+            x="0"
+            y="34"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={isOpen ? palette.inkMuted : palette.errStroke}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(44, 46)}
+        </g>
+      );
+    }
+
+    case 'dgf':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <rect
+              x="-22"
+              y="-34"
+              width="44"
+              height="68"
+              rx="4"
+              fill={palette.surface}
+              stroke={palette.strokeNeutral}
+              strokeWidth="2"
+            />
+            <line
+              x1="-16"
+              y1="-16"
+              x2="16"
+              y2="-16"
+              stroke={palette.inletStroke}
+              strokeWidth="1.5"
+              strokeDasharray="3 2"
+            />
+            <line
+              x1="-16"
+              y1="16"
+              x2="16"
+              y2="16"
+              stroke={palette.inletStroke}
+              strokeWidth="1.5"
+              strokeDasharray="3 2"
+            />
+          </g>
+          <text
+            x="0"
+            y="4"
+            textAnchor="middle"
+            fontFamily="JetBrains Mono"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            DGF
+          </text>
+          <text
+            x="0"
+            y="50"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.inkMuted}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(48, 68)}
+        </g>
+      );
+
+    case 'reducer':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <polygon
+              points="-13,-16 13,-9 13,9 -13,16"
+              fill={palette.surfaceSoft}
+              stroke={palette.strokeNeutral}
+              strokeWidth="1.75"
+            />
+          </g>
+          {node.label && (
+            <text
+              x="0"
+              y="36"
+              textAnchor="middle"
+              fontFamily="JetBrains Mono"
+              fontSize="10"
+              fontWeight="600"
+              fill={palette.inkMuted}
+            >
+              {node.label}
+            </text>
+          )}
+          {renderSelectionOverlay(38, 38)}
+        </g>
+      );
+
+    case 'expander':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <polygon
+              points="-13,-10 13,-20 13,20 -13,10"
+              fill={palette.surfaceSoft}
+              stroke={palette.strokeNeutral}
+              strokeWidth="1.75"
+            />
+          </g>
+          {node.label && (
+            <text
+              x="0"
+              y="38"
+              textAnchor="middle"
+              fontFamily="JetBrains Mono"
+              fontSize="10"
+              fontWeight="600"
+              fill={palette.inkMuted}
+            >
+              {node.label}
+            </text>
+          )}
+          {renderSelectionOverlay(38, 42)}
+        </g>
+      );
+
+    case 'ssv': {
+      const tripped = st.tripped;
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <polygon
+              points="-16,-12 0,0 -16,12"
+              fill={palette.surface}
+              stroke={tripped ? palette.errStroke : palette.ink}
+              strokeWidth="2"
+            />
+            <polygon
+              points="16,-12 0,0 16,12"
+              fill={palette.surface}
+              stroke={tripped ? palette.errStroke : palette.ink}
+              strokeWidth="2"
+            />
+            <line
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="-28"
+              stroke={palette.ink}
+              strokeWidth="2"
+            />
+            <rect
+              x="-14"
+              y="-44"
+              width="28"
+              height="16"
+              rx="3"
+              fill={tripped ? palette.errBg : palette.regBg}
+              stroke={tripped ? palette.errStroke : palette.regStroke}
+              strokeWidth="1.5"
+            />
+            <text
+              x="0"
+              y="-33"
+              textAnchor="middle"
+              fontFamily="JetBrains Mono"
+              fontSize="9"
+              fontWeight="700"
+              fill={tripped ? palette.errText : palette.regText}
+            >
+              SSV
+            </text>
+          </g>
+          {tripped && (
+            <g>
+              <rect
+                x="-28"
+                y="-64"
+                width="56"
+                height="16"
+                rx="8"
+                fill={palette.errStroke}
+              />
+              <text
+                x="0"
+                y="-53"
+                textAnchor="middle"
+                fontFamily="JetBrains Mono"
+                fontSize="9"
+                fontWeight="700"
+                fill="#FFFFFF"
+              >
+                TRIPPED
+              </text>
+            </g>
+          )}
+          {renderSelectionOverlay(44, 68, -14)}
+        </g>
+      );
+    }
+
+    case 'reg':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <polygon
+              points="-20,-12 0,0 -20,12"
+              fill={palette.surface}
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+            <polygon
+              points="20,-12 0,0 20,12"
+              fill={palette.surface}
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+            <line
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="-22"
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+            <path
+              d="M -16 -22 C -16 -40, 16 -40, 16 -22 Z"
+              fill={palette.regBg}
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+          </g>
+          <text
+            x="0"
+            y="28"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(54, 74, -6)}
+        </g>
+      );
+
+    case 'rv':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <polygon
+              points="-12,4 12,4 0,-14"
+              fill={st.venting ? palette.warnBg : palette.surface}
+              stroke={palette.warnStroke}
+              strokeWidth="2"
+            />
+          </g>
+          <text
+            x="0"
+            y="22"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9"
+            fontWeight="600"
+            fill={palette.warnText}
+          >
+            {node.label}
+          </text>
+          {st.venting && (
+            <g className="relief-plume-active">
+              <path
+                d="M 0 -18 L -6 -32 M 0 -18 L 0 -36 M 0 -18 L 6 -32"
+                stroke={palette.warnStroke}
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              <rect
+                x="-30"
+                y="-52"
+                width="60"
+                height="16"
+                rx="8"
+                fill={palette.warnBg}
+                stroke={palette.warnStroke}
+                strokeWidth="1"
+              />
+              <text
+                x="0"
+                y="-41"
+                textAnchor="middle"
+                fontFamily="JetBrains Mono"
+                fontSize="9"
+                fontWeight="700"
+                fill={palette.warnText}
+              >
+                VENTING
+              </text>
+            </g>
+          )}
+          {renderSelectionOverlay(38, 40)}
+        </g>
+      );
+
+    case 'tee': {
+      const accent = st.pressurized ? palette.regStroke : palette.strokeNeutral;
+      const fillBg = st.pressurized ? palette.regBg : palette.surface;
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            {/* Sleek minimal 22x22 rounded junction block — clean look, easy to grab */}
+            <rect
+              x="-11"
+              y="-11"
+              width="22"
+              height="22"
+              rx="6"
+              fill={fillBg}
+              stroke={accent}
+              strokeWidth="2"
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="3.5"
+              fill={st.pressurized ? palette.regStroke : palette.closedStroke}
+            />
+          </g>
+          {renderSelectionOverlay(30, 30)}
+        </g>
+      );
+    }
+
+    case 'tm': {
+      const r = node.nominalSize >= 4 ? 26 : 22;
+      const blade = r - 8;
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <circle
+              cx="0"
+              cy="0"
+              r={r}
+              fill={palette.surface}
+              stroke={hasFlow ? palette.regStroke : palette.closedStroke}
+              strokeWidth="2"
+            />
+            <g className={hasFlow ? 'turbine-spin' : 'turbine-stopped'}>
+              <line
+                x1="0"
+                y1={-blade}
+                x2="0"
+                y2={blade}
+                stroke={hasFlow ? palette.regStroke : palette.closedStroke}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+              <line
+                x1={-blade}
+                y1="0"
+                x2={blade}
+                y2="0"
+                stroke={hasFlow ? palette.regStroke : palette.closedStroke}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+              <circle cx="0" cy="0" r="4.5" fill={palette.ink} />
+            </g>
+          </g>
+          <rect
+            x="-32"
+            y={-r - 28}
+            width="64"
+            height="22"
+            rx="3"
+            fill="#0F172A"
+            stroke={isDark ? '#334155' : 'none'}
+            strokeWidth="1"
+          />
+          <text
+            x="0"
+            y={-r - 13}
+            textAnchor="middle"
+            fontFamily="JetBrains Mono"
+            fontSize="10"
+            fontWeight="600"
+            fill={hasFlow ? '#34D399' : '#94A3B8'}
+          >
+            {st.flowLine.toFixed(1)} m³/h
+          </text>
+          <text
+            x="0"
+            y={r + 18}
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(r * 2 + 12, r * 2 + 36, -8)}
+        </g>
+      );
+    }
+
+    case 'outlet':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <rect
+              x="-57"
+              y="-24"
+              width="114"
+              height="48"
+              rx="6"
+              fill={palette.surface}
+              stroke={hasFlow ? palette.regStroke : palette.closedStroke}
+              strokeWidth="2"
+            />
+          </g>
+          <text
+            x="0"
+            y="-4"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10.5"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label}
+          </text>
+          <text
+            x="0"
+            y="12"
+            textAnchor="middle"
+            fontFamily="JetBrains Mono"
+            fontSize="10"
+            fontWeight="600"
+            fill={hasFlow ? palette.regStroke : palette.closedStroke}
+          >
+            {Math.round(st.flowStd).toLocaleString()} m³/hr
+          </text>
+          {renderSelectionOverlay(114, 48)}
+        </g>
+      );
+
+    case 'purging_point': {
+      const isOpen = Boolean(node.isOpen);
+      const isPurging = isOpen && st.pressurized;
+      const strokeColor = isOpen ? palette.warnStroke : palette.strokeNeutral;
+      const fillValve = isOpen ? palette.warnBg : palette.surface;
+      const sizeText = node.sizeOption || `${node.nominalSize || 1}"`;
+
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            {/* Bottom connection port marker */}
+            <circle cx="0" cy="26" r="2.5" fill={strokeColor} />
+            {/* Riser stem */}
+            <line x1="0" y1="26" x2="0" y2="14" stroke={strokeColor} strokeWidth="2" />
+            {/* Lower flange tick */}
+            <line x1="-8" y1="14" x2="8" y2="14" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" />
+            {/* Inline vertical bow-tie valve */}
+            <polygon
+              points="-9,14 0,4 9,14"
+              fill={fillValve}
+              stroke={strokeColor}
+              strokeWidth="1.8"
+            />
+            <polygon
+              points="-9,-6 0,4 9,-6"
+              fill={fillValve}
+              stroke={strokeColor}
+              strokeWidth="1.8"
+            />
+            {/* Upper flange tick */}
+            <line x1="-8" y1="-6" x2="8" y2="-6" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" />
+            {/* Valve handle indicator */}
+            <line
+              x1="0"
+              y1="4"
+              x2="13"
+              y2="4"
+              stroke={isOpen ? palette.warnStroke : palette.ink}
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <line
+              x1="13"
+              y1={isOpen ? '-1' : '0'}
+              x2="13"
+              y2={isOpen ? '9' : '8'}
+              stroke={isOpen ? palette.warnStroke : palette.ink}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+            {/* Upper stem to vent cap ring */}
+            <line x1="0" y1="-6" x2="0" y2="-14" stroke={strokeColor} strokeWidth="2" />
+            <circle
+              cx="0"
+              cy="-20"
+              r="6"
+              fill={isOpen ? palette.warnBg : palette.surface}
+              stroke={strokeColor}
+              strokeWidth="2"
+            />
+            {!isOpen && (
+              <line x1="-3.5" y1="-20" x2="3.5" y2="-20" stroke={strokeColor} strokeWidth="1.5" />
+            )}
+
+            {/* Animated venting wisps when OPEN */}
+            {isOpen && (
+              <g className={isPurging ? 'relief-plume-active' : ''}>
+                <path
+                  d="M 0 -29 L -6 -41 M 0 -29 L 0 -44 M 0 -29 L 6 -41"
+                  stroke={palette.warnStroke}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  opacity={isPurging ? 1 : 0.45}
+                />
+              </g>
+            )}
+          </g>
+
+          {/* Compact PURGING amber pill badge */}
+          {isOpen && (
+            <g>
+              <rect
+                x="-32"
+                y="-64"
+                width="64"
+                height="16"
+                rx="8"
+                fill={palette.warnBg}
+                stroke={palette.warnStroke}
+                strokeWidth="1"
+              />
+              <text
+                x="0"
+                y="-53"
+                textAnchor="middle"
+                fontFamily="JetBrains Mono"
+                fontSize="9"
+                fontWeight="700"
+                fill={palette.warnText}
+              >
+                {isPurging ? 'PURGING' : 'OPEN VENT'}
+              </text>
+            </g>
+          )}
+
+          {/* Label */}
+          <text
+            x="0"
+            y="42"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9.5"
+            fontWeight="600"
+            fill={isOpen ? palette.warnText : palette.inkMuted}
+          >
+            {`${sizeText} PURGE`}
+          </text>
+          {renderSelectionOverlay(42, 62, 0)}
+        </g>
+      );
+    }
+
+    case 'offtake_point': {
+      const isOpen = Boolean(node.isOpen);
+      const isActive = isOpen && st.pressurized;
+      const strokeColor = isActive
+        ? palette.regStroke
+        : isOpen
+        ? palette.inletStroke
+        : palette.strokeNeutral;
+      const fillValve = isActive ? palette.regBg : palette.surface;
+      const sizeText = node.sizeOption || `${node.nominalSize || 4}"`;
+
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            {/* Top connection port marker */}
+            <circle cx="0" cy="-26" r="2.5" fill={strokeColor} />
+            {/* Drop stem */}
+            <line x1="0" y1="-26" x2="0" y2="-14" stroke={strokeColor} strokeWidth="2.2" />
+            {/* Upper flange tick */}
+            <line x1="-9" y1="-14" x2="9" y2="-14" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" />
+            {/* Vertical ball valve bow-tie */}
+            <polygon
+              points="-10,-14 0,-2 10,-14"
+              fill={fillValve}
+              stroke={strokeColor}
+              strokeWidth="1.8"
+            />
+            <polygon
+              points="-10,10 0,-2 10,10"
+              fill={fillValve}
+              stroke={strokeColor}
+              strokeWidth="1.8"
+            />
+            <circle cx="0" cy="-2" r="3.8" fill={strokeColor} />
+            {/* Lower flange tick */}
+            <line x1="-9" y1="10" x2="9" y2="10" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" />
+            {/* Stem to blind flange cap */}
+            <line x1="0" y1="10" x2="0" y2="19" stroke={strokeColor} strokeWidth="2.2" />
+            {/* Blind flange / cap bar */}
+            <line
+              x1="-12"
+              y1="19"
+              x2="12"
+              y2="19"
+              stroke={strokeColor}
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            {!isOpen && (
+              <line
+                x1="-9"
+                y1="24"
+                x2="9"
+                y2="24"
+                stroke={strokeColor}
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            )}
+          </g>
+
+          {/* Active Emerald Badge when OPEN & Pressurized */}
+          {isActive && (
+            <g>
+              <rect
+                x="-28"
+                y="31"
+                width="56"
+                height="16"
+                rx="8"
+                fill={palette.regBg}
+                stroke={palette.regStroke}
+                strokeWidth="1"
+              />
+              <text
+                x="0"
+                y="42"
+                textAnchor="middle"
+                fontFamily="JetBrains Mono"
+                fontSize="9"
+                fontWeight="700"
+                fill={palette.regText}
+              >
+                ACTIVE
+              </text>
+            </g>
+          )}
+
+          {/* Label */}
+          <text
+            x="0"
+            y={isActive ? '60' : '42'}
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9.5"
+            fontWeight="600"
+            fill={isActive ? palette.regText : palette.inkMuted}
+          >
+            {isOpen ? `${sizeText} OFFTAKE` : `${sizeText} OFFTAKE (SPARE)`}
+          </text>
+          {renderSelectionOverlay(46, 62, 0)}
+        </g>
+      );
+    }
+
+    default:
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <rect
+              x="-25"
+              y="-16"
+              width="50"
+              height="32"
+              rx="4"
+              fill={palette.surface}
+              stroke={palette.strokeNeutral}
+              strokeWidth="1.5"
+            />
+          </g>
+          <text x="0" y="4" textAnchor="middle" fontSize="10" fill={palette.ink}>
+            {node.label}
+          </text>
+          {renderSelectionOverlay(50, 32)}
+        </g>
+      );
+  }
+}

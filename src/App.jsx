@@ -1,0 +1,26 @@
+import React, { useEffect } from 'react';
+import TopNavBar from './components/layout/TopNavBar';
+import CalculationStudio from './components/calculation/CalculationStudio';
+import PidSimulator from './components/simulator/PidSimulator';
+import { useCmsStore } from './store/useCmsStore';
+
+export default function App() {
+  const activeTab = useCmsStore((s) => s.activeTab);
+  const theme = useCmsStore((s) => s.theme);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
+
+  return (
+    <div className="min-h-screen bg-background text-on-background font-body flex flex-col">
+      <TopNavBar />
+      {activeTab === 'calculation' ? <CalculationStudio /> : <PidSimulator />}
+    </div>
+  );
+}

@@ -1,0 +1,1100 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { SAMPLE_PRESETS } from '../catalogs/cmsCatalog';
+import { getBrandById, getModelById } from '../catalogs/regulatorCatalog';
+import { runFullCalculation } from '../engine/calcEngine';
+import { generateBom } from '../engine/bomGenerator';
+import { buildAutoLayoutGraph } from '../simulator/autoLayout';
+import { validateCircuit } from '../simulator/circuitValidator';
+import { solvePidPhysics } from '../simulator/flowSolver';
+
+const DEFAULT_PRESET = SAMPLE_PRESETS[0];
+const MAX_HISTORY = 40;
+
+function computeDerived(stateSlice, simNodes) {
+  const calcResults = runFullCalculation({
+    meterRuns: stateSlice.meterRuns,
+    sourcePressure: stateSlice.sourcePressure,
+    reqPressure: stateSlice.reqPressure,
+    constants: stateSlice.constants,
+    regulatorBrand: stateSlice.regulatorBrand,
+    regulatorModelId: stateSlice.regulatorModelId,
+    meterFamily: stateSlice.meterFamily,
+  });
+  const nodesForBom = simNodes !== undefined ? simNodes : stateSlice.sim?.nodes || [];
+  const bom = generateBom(calcResults, nodesForBom);
+  return { calcResults, bom };
+}
+
+function cloneGraph(nodes, edges) {
+  return {
+    nodes: nodes.map((n) => ({ ...n })),
+    edges: edges.map((e) => ({
+      ...e,
+      waypoints: Array.isArray(e.waypoints) ? e.waypoints.map((w) => ({ ...w })) : [],
+    })),
+  };
+}
+
+const initialBase = {
+  projectTitle: DEFAULT_PRESET.projectTitle,
+  sourcePressure: DEFAULT_PRESET.sourcePressure,
+  reqPressure: DEFAULT_PRESET.reqPressure,
+  meterRuns: DEFAULT_PRESET.meterRuns,
+  constants: { ...DEFAULT_PRESET.constants },
+  regulatorBrand: 'fisher',
+  regulatorModelId: 'fisher-ezr',
+  meterFamily: 'turbine',
+};
+
+const initialDerived = computeDerived(initialBase, []);
+
+export const useCmsStore = create(
+  persist(
+    (set, get) => ({
+      activeTab: 'calculation',
+      theme: 'light',
+      ...initialBase,
+      calcResults: initialDerived.calcResults,
+      bom: [],
+
+      // Transient UI state (not persisted)
+      syncPromptOpen: false,
+      sensingDrawMode: false,
+      highlightedNodeIds: [],
+      highlightedEdgeIds: [],
+      history: { past: [], future: [] },
+
+      sim: {
+        nodes: [],
+        edges: [],
+        viewBox: { width: 1120, height: 460 },
+        selectedNodeId: null,
+        selectedNodeIds: [],
+        selectedEdgeId: null,
+        simMode: 'edit', // 'edit' | 'running' | 'paused'
+        playing: false,
+        isCanvasDirty: false,
+        gridSnap: true,
+        validationResult: null,
+        inletPressure: initialBase.sourcePressure,
+        demandLoad: 100,
+        setpoint: initialBase.reqPressure,
+        tripLimit: Math.max(22, initialBase.reqPressure + 7),
+        rvSetPressure: Math.max(18, initialBase.reqPressure + 3),
+        ssvTripped: false,
+        zoom: 1,
+        pan: { x: 0, y: 0 },
+        activeRightTab: 'inspector',
+        lastSyncedAt: Date.now(),
+      },
+
+      setTheme: (theme) => set({ theme }),
+      toggleTheme: () =>
+        set((state) => ({ theme: state.theme === 'dark' ? 'light' : 'dark' })),
+
+      setActiveTab: (tab) => set({ activeTab: tab }),
+
+      setProjectTitle: (projectTitle) => set({ projectTitle }),
+
+      setSourcePressure: (value) =>
+        set((state) => {
+          const sourcePressure = Math.max(1, Number(value) || 0);
+          const next = { ...state, sourcePressure };
+          return { sourcePressure, ...computeDerived(next) };
+        }),
+
+      setReqPressure: (value) =>
+        set((state) => {
+          const reqPressure = Math.max(0.5, Number(value) || 0);
+          const next = { ...state, reqPressure };
+          return { reqPressure, ...computeDerived(next) };
+        }),
+
+      addMeterRun: () =>
+        set((state) => {
+          const idx = state.meterRuns.length + 1;
+          const newRun = {
+            id: `run-${Date.now()}-${idx}`,
+            label: `Run ${idx}`,
+            flow: 100,
+          };
+          const meterRuns = [...state.meterRuns, newRun];
+          const next = { ...state, meterRuns };
+          return { meterRuns, ...computeDerived(next) };
+        }),
+
+      updateMeterRun: (id, patch) =>
+        set((state) => {
+          const meterRuns = state.meterRuns.map((r) =>
+            r.id === id ? { ...r, ...patch } : r
+          );
+          const next = { ...state, meterRuns };
+          return { meterRuns, ...computeDerived(next) };
+        }),
+
+      removeMeterRun: (id) =>
+        set((state) => {
+          if (state.meterRuns.length <= 1) return state;
+          const meterRuns = state.meterRuns.filter((r) => r.id !== id);
+          const next = { ...state, meterRuns };
+          return { meterRuns, ...computeDerived(next) };
+        }),
+
+      updateConstant: (key, value) =>
+        set((state) => {
+          const constants = { ...state.constants, [key]: Number(value) };
+          const next = { ...state, constants };
+          return { constants, ...computeDerived(next) };
+        }),
+
+      setRegulatorBrand: (brandId) =>
+        set((state) => {
+          const brand = getBrandById(brandId);
+          const firstModel = brand.models[0];
+          const constants = { ...state.constants, valveC1: firstModel.defaultC1 };
+          const next = {
+            ...state,
+            regulatorBrand: brand.id,
+            regulatorModelId: firstModel.id,
+            constants,
+          };
+          return {
+            regulatorBrand: brand.id,
+            regulatorModelId: firstModel.id,
+            constants,
+            ...computeDerived(next),
+          };
+        }),
+
+      setRegulatorModel: (modelId) =>
+        set((state) => {
+          const model = getModelById(state.regulatorBrand, modelId);
+          const constants = { ...state.constants, valveC1: model.defaultC1 };
+          const next = { ...state, regulatorModelId: model.id, constants };
+          return {
+            regulatorModelId: model.id,
+            constants,
+            ...computeDerived(next),
+          };
+        }),
+
+      setMeterFamily: (meterFamily) =>
+        set((state) => {
+          const next = { ...state, meterFamily };
+          return { meterFamily, ...computeDerived(next) };
+        }),
+
+      loadSamplePreset: (presetId = 'iqbal-cng') =>
+        set((state) => {
+          const preset =
+            SAMPLE_PRESETS.find((p) => p.id === presetId) || SAMPLE_PRESETS[0];
+          const base = {
+            ...state,
+            projectTitle: preset.projectTitle,
+            sourcePressure: preset.sourcePressure,
+            reqPressure: preset.reqPressure,
+            meterRuns: preset.meterRuns.map((r) => ({ ...r })),
+            constants: { ...preset.constants },
+          };
+          const derived = computeDerived(base, []);
+          const graph = buildAutoLayoutGraph(
+            derived.calcResults,
+            preset.sourcePressure,
+            preset.reqPressure
+          );
+          return {
+            projectTitle: base.projectTitle,
+            sourcePressure: base.sourcePressure,
+            reqPressure: base.reqPressure,
+            meterRuns: base.meterRuns,
+            constants: base.constants,
+            calcResults: derived.calcResults,
+            bom: generateBom(derived.calcResults, graph.nodes),
+            syncPromptOpen: false,
+            history: { past: [], future: [] },
+            sim: {
+              ...state.sim,
+              nodes: graph.nodes,
+              edges: graph.edges,
+              viewBox: graph.viewBox,
+              selectedNodeId: 'reg-1',
+              selectedNodeIds: ['reg-1'],
+              selectedEdgeId: null,
+              simMode: 'edit',
+              playing: false,
+              isCanvasDirty: false,
+              validationResult: null,
+              inletPressure: preset.sourcePressure,
+              demandLoad: 100,
+              setpoint: preset.reqPressure,
+              tripLimit: Math.max(22, preset.reqPressure + 7),
+              rvSetPressure: Math.max(18, preset.reqPressure + 3),
+              ssvTripped: false,
+              zoom: 1,
+              pan: { x: 0, y: 0 },
+              lastSyncedAt: Date.now(),
+            },
+          };
+        }),
+
+      resetInputs: () => get().loadSamplePreset('iqbal-cng'),
+
+      // --- Undo / Redo Stack ---
+      pushHistorySnapshot: () =>
+        set((state) => {
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          return { history: { past, future: [] } };
+        }),
+
+      undo: () =>
+        set((state) => {
+          if (state.history.past.length === 0) return state;
+          const previous = state.history.past[state.history.past.length - 1];
+          const past = state.history.past.slice(0, -1);
+          const current = cloneGraph(state.sim.nodes, state.sim.edges);
+          const future = [current, ...state.history.future].slice(0, MAX_HISTORY);
+          return {
+            bom: generateBom(state.calcResults, previous.nodes),
+            history: { past, future },
+            sim: {
+              ...state.sim,
+              nodes: previous.nodes,
+              edges: previous.edges,
+              selectedNodeId: null,
+              selectedNodeIds: [],
+              selectedEdgeId: null,
+              isCanvasDirty: true,
+              validationResult: null,
+            },
+          };
+        }),
+
+      redo: () =>
+        set((state) => {
+          if (state.history.future.length === 0) return state;
+          const next = state.history.future[0];
+          const future = state.history.future.slice(1);
+          const current = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, current].slice(-MAX_HISTORY);
+          return {
+            bom: generateBom(state.calcResults, next.nodes),
+            history: { past, future },
+            sim: {
+              ...state.sim,
+              nodes: next.nodes,
+              edges: next.edges,
+              selectedNodeId: null,
+              selectedNodeIds: [],
+              selectedEdgeId: null,
+              isCanvasDirty: true,
+              validationResult: null,
+            },
+          };
+        }),
+
+      // --- Safe Sync Lifecycle (Preserves Latest User Design) ---
+      closeSyncPrompt: () => set({ syncPromptOpen: false }),
+
+      setSensingDrawMode: (enabled) =>
+        set((state) => ({
+          sensingDrawMode:
+            typeof enabled === 'boolean' ? enabled : !state.sensingDrawMode,
+        })),
+
+      flashBomHighlight: (nodeIds = [], edgeIds = []) => {
+        set({ highlightedNodeIds: nodeIds, highlightedEdgeIds: edgeIds });
+        if (nodeIds.length > 0) {
+          get().selectNodes(nodeIds);
+        } else if (edgeIds.length > 0) {
+          get().selectEdge(edgeIds[0]);
+        }
+        setTimeout(() => {
+          set({ highlightedNodeIds: [], highlightedEdgeIds: [] });
+        }, 1800);
+      },
+
+      syncToSimulator: (switchTab = true) => {
+        const state = get();
+        if (state.sim.isCanvasDirty) {
+          set({
+            activeTab: switchTab ? 'simulator' : state.activeTab,
+            syncPromptOpen: true,
+          });
+          return;
+        }
+        state.rebuildAutoLayout(switchTab);
+      },
+
+      // Option A from Sync Modal: Keep user's custom layout & wires, update calculation values in-place
+      applySyncUpdateValuesOnly: () =>
+        set((state) => {
+          const calc = state.calcResults;
+          const runs = calc.meterSizing.runs || [];
+          let outletIdx = 0;
+          let tmIdx = 0;
+
+          const updatedNodes = state.sim.nodes.map((n) => {
+            if (n.type === 'drs') {
+              return {
+                ...n,
+                designPressure: state.sourcePressure,
+                nominalSize: calc.pipeSizing.inletPipe.nominal,
+                sublabel: `${calc.pipeSizing.inletPipe.nominal}" · 150#`,
+              };
+            }
+            if (n.type === 'reg') {
+              return {
+                ...n,
+                setpoint: state.reqPressure,
+                nominalSize: calc.regulatorSizing.selectedRegulator.nominalSize,
+                sublabel: calc.regulatorSizing.selectedRegulator.displayName,
+                series: calc.regulatorSizing.selectedRegulator.series,
+                brandName: calc.regulatorSizing.selectedRegulator.brandName,
+              };
+            }
+            if (n.type === 'tm' && runs[tmIdx]) {
+              const run = runs[tmIdx++];
+              return {
+                ...n,
+                nominalSize: run.selectedMeter.nominalSize,
+                gSize: run.selectedMeter.gSize,
+                designStdFlow: run.stdFlowM3Hr,
+                designLineFlow: run.equivalentLineFlow,
+              };
+            }
+            if (n.type === 'outlet' && runs[outletIdx]) {
+              const run = runs[outletIdx++];
+              return {
+                ...n,
+                designStdFlow: run.stdFlowM3Hr,
+              };
+            }
+            return n;
+          });
+
+          return {
+            syncPromptOpen: false,
+            bom: generateBom(calc, updatedNodes),
+            sim: {
+              ...state.sim,
+              nodes: updatedNodes,
+              inletPressure: state.sourcePressure,
+              setpoint: state.reqPressure,
+              tripLimit: Math.max(22, state.reqPressure + 7),
+              rvSetPressure: Math.max(18, state.reqPressure + 3),
+              validationResult: null,
+            },
+          };
+        }),
+
+      // Option B (or explicit Rebuild Auto-Layout): Always reads latest calculation results
+      rebuildAutoLayout: (switchTab = false) =>
+        set((state) => {
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          const graph = buildAutoLayoutGraph(
+            state.calcResults,
+            state.sourcePressure,
+            state.reqPressure
+          );
+          return {
+            activeTab: switchTab ? 'simulator' : state.activeTab,
+            syncPromptOpen: false,
+            bom: generateBom(state.calcResults, graph.nodes),
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              nodes: graph.nodes,
+              edges: graph.edges,
+              viewBox: graph.viewBox,
+              selectedNodeId: 'reg-1',
+              selectedNodeIds: ['reg-1'],
+              selectedEdgeId: null,
+              simMode: 'edit',
+              playing: false,
+              isCanvasDirty: false,
+              validationResult: null,
+              inletPressure: state.sourcePressure,
+              demandLoad: 100,
+              setpoint: state.reqPressure,
+              tripLimit: Math.max(22, state.reqPressure + 7),
+              rvSetPressure: Math.max(18, state.reqPressure + 3),
+              ssvTripped: false,
+              zoom: 1,
+              pan: { x: 0, y: 0 },
+              lastSyncedAt: Date.now(),
+            },
+          };
+        }),
+
+      clearCanvas: () =>
+        set((state) => {
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          return {
+            bom: generateBom(state.calcResults, []),
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              nodes: [],
+              edges: [],
+              selectedNodeId: null,
+              selectedNodeIds: [],
+              selectedEdgeId: null,
+              simMode: 'edit',
+              playing: false,
+              isCanvasDirty: true,
+              validationResult: null,
+            },
+          };
+        }),
+
+      // --- Build Mode vs. Simulation Mode Lifecycle ---
+      startSimulation: () =>
+        set((state) => {
+          // Run dry physics preview to evaluate velocities alongside structural checks
+          const dryPhysics = solvePidPhysics({
+            nodes: state.sim.nodes,
+            edges: state.sim.edges,
+            simMode: 'running',
+            playing: true,
+            inletPressure: state.sim.inletPressure,
+            demandLoad: state.sim.demandLoad,
+            setpoint: state.sim.setpoint,
+            tripLimit: state.sim.tripLimit,
+            rvSetPressure: state.sim.rvSetPressure,
+            ssvTripped: state.sim.ssvTripped,
+            safetyMargin: state.constants.safetyMargin,
+          });
+
+          const validation = validateCircuit(state.sim.nodes, state.sim.edges, {
+            inletPressure: state.sim.inletPressure,
+            reqPressure: state.reqPressure,
+            limitingVelocity: state.constants.limitingVelocity,
+            physics: dryPhysics,
+          });
+
+          if (!validation.valid) {
+            return {
+              sim: {
+                ...state.sim,
+                simMode: 'edit',
+                playing: false,
+                validationResult: validation,
+              },
+            };
+          }
+
+          return {
+            sim: {
+              ...state.sim,
+              simMode: 'running',
+              playing: true,
+              validationResult: validation,
+            },
+          };
+        }),
+
+      stopSimulation: () =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            simMode: 'edit',
+            playing: false,
+            ssvTripped: false,
+          },
+        })),
+
+      togglePauseSimulation: () =>
+        set((state) => {
+          if (state.sim.simMode === 'edit') return state;
+          const nextMode = state.sim.simMode === 'running' ? 'paused' : 'running';
+          return {
+            sim: {
+              ...state.sim,
+              simMode: nextMode,
+              playing: nextMode === 'running',
+            },
+          };
+        }),
+
+      dismissValidation: () =>
+        set((state) => ({
+          sim: { ...state.sim, validationResult: null },
+        })),
+
+      // --- Simulator Selection & Node Editing ---
+      setSimField: (patch) =>
+        set((state) => ({
+          sim: { ...state.sim, ...patch },
+        })),
+
+      selectNode: (nodeId, additive = false) =>
+        set((state) => {
+          if (!nodeId) {
+            return {
+              sim: {
+                ...state.sim,
+                selectedNodeId: null,
+                selectedNodeIds: [],
+                selectedEdgeId: null,
+              },
+            };
+          }
+          const current = Array.isArray(state.sim.selectedNodeIds)
+            ? state.sim.selectedNodeIds
+            : state.sim.selectedNodeId
+            ? [state.sim.selectedNodeId]
+            : [];
+
+          if (additive) {
+            const exists = current.includes(nodeId);
+            const nextIds = exists
+              ? current.filter((id) => id !== nodeId)
+              : [...current, nodeId];
+            return {
+              sim: {
+                ...state.sim,
+                selectedNodeIds: nextIds,
+                selectedNodeId: nextIds[nextIds.length - 1] || null,
+                selectedEdgeId: null,
+              },
+            };
+          }
+
+          return {
+            sim: {
+              ...state.sim,
+              selectedNodeId: nodeId,
+              selectedNodeIds: [nodeId],
+              selectedEdgeId: null,
+            },
+          };
+        }),
+
+      selectNodes: (nodeIds) =>
+        set((state) => {
+          const unique = Array.from(new Set(nodeIds || []));
+          return {
+            sim: {
+              ...state.sim,
+              selectedNodeIds: unique,
+              selectedNodeId: unique[unique.length - 1] || null,
+              selectedEdgeId: unique.length > 0 ? null : state.sim.selectedEdgeId,
+            },
+          };
+        }),
+
+      selectEdge: (edgeId) =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            selectedEdgeId: edgeId || null,
+            selectedNodeId: edgeId ? null : state.sim.selectedNodeId,
+            selectedNodeIds: edgeId ? [] : state.sim.selectedNodeIds,
+            activeRightTab: edgeId ? 'inspector' : state.sim.activeRightTab,
+          },
+        })),
+
+      toggleValve: (nodeId) =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            nodes: state.sim.nodes.map((n) =>
+              n.id === nodeId &&
+              (n.type === 'bv' ||
+                n.type === 'purging_point' ||
+                n.type === 'offtake_point')
+                ? { ...n, isOpen: !n.isOpen }
+                : n
+            ),
+          },
+        })),
+
+      toggleSsv: () =>
+        set((state) => {
+          const { ssvTripped, setpoint, tripLimit } = state.sim;
+          const nextTripped = !ssvTripped;
+          const nextSetpoint =
+            !nextTripped && setpoint >= tripLimit
+              ? state.reqPressure
+              : setpoint;
+          return {
+            sim: {
+              ...state.sim,
+              ssvTripped: nextTripped,
+              setpoint: nextSetpoint,
+            },
+          };
+        }),
+
+      moveNodes: (positionsById) =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            isCanvasDirty: true,
+            nodes: state.sim.nodes.map((n) => {
+              const pos = positionsById[n.id];
+              if (!pos) return n;
+              return {
+                ...n,
+                x: Math.round(pos.x),
+                y: Math.round(pos.y),
+                tapX: n.tapX !== undefined ? Math.round(pos.x) : undefined,
+              };
+            }),
+          },
+        })),
+
+      updateNodeProps: (nodeId, patch) =>
+        set((state) => {
+          const nextNodes = state.sim.nodes.map((n) =>
+            n.id === nodeId ? { ...n, ...patch } : n
+          );
+          return {
+            bom: generateBom(state.calcResults, nextNodes),
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              nodes: nextNodes,
+            },
+          };
+        }),
+
+      rotateNode: (nodeId, deltaDeg = 90) =>
+        set((state) => {
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          return {
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              nodes: state.sim.nodes.map((n) => {
+                if (n.id !== nodeId) return n;
+                const current = Number(n.rotation) || 0;
+                const next = (((current + deltaDeg) % 360) + 360) % 360;
+                return { ...n, rotation: next };
+              }),
+            },
+          };
+        }),
+
+      setNodeRotation: (nodeId, angleDeg) =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            isCanvasDirty: true,
+            nodes: state.sim.nodes.map((n) => {
+              if (n.id !== nodeId) return n;
+              const normalized = ((Math.round(angleDeg) % 360) + 360) % 360;
+              return { ...n, rotation: normalized };
+            }),
+          },
+        })),
+
+      rotateSelectedNodes: (deltaDeg = 90) =>
+        set((state) => {
+          const ids = new Set(
+            state.sim.selectedNodeIds?.length
+              ? state.sim.selectedNodeIds
+              : state.sim.selectedNodeId
+              ? [state.sim.selectedNodeId]
+              : []
+          );
+          if (ids.size === 0) return state;
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          return {
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              nodes: state.sim.nodes.map((n) => {
+                if (!ids.has(n.id)) return n;
+                const current = Number(n.rotation) || 0;
+                const next = (((current + deltaDeg) % 360) + 360) % 360;
+                return { ...n, rotation: next };
+              }),
+            },
+          };
+        }),
+
+      addNodeFromPalette: (paletteItem, x, y) =>
+        set((state) => {
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+
+          const id = `${paletteItem.type}-${Date.now().toString().slice(-4)}`;
+          const chosenSize = paletteItem.selectedSize || paletteItem.defaultSize || 4;
+          const sizeSpec = paletteItem.selectedSizeSpec || null;
+
+          let label = paletteItem.defaultLabel || paletteItem.name;
+          let sublabel = paletteItem.defaultSublabel || 'Custom Component';
+          let nominalSize = typeof chosenSize === 'number' ? chosenSize : 4;
+          let gSize = paletteItem.type === 'tm' ? 'G-250' : undefined;
+          let maxScale = paletteItem.type === 'pg' ? 100 : undefined;
+
+          if (sizeSpec) {
+            nominalSize = sizeSpec.nominalSize ?? nominalSize;
+            if (sizeSpec.label) label = sizeSpec.label;
+            if (sizeSpec.sublabel) sublabel = sizeSpec.sublabel;
+            if (sizeSpec.gSize) gSize = sizeSpec.gSize;
+            if (sizeSpec.maxScale) maxScale = sizeSpec.maxScale;
+          }
+
+          const isPurge = paletteItem.type === 'purging_point';
+          const isOfftake = paletteItem.type === 'offtake_point';
+
+          const newNode = {
+            id,
+            type: paletteItem.type,
+            x: Math.round(x),
+            y: Math.round(y),
+            rotation: paletteItem.rotation || 0,
+            label,
+            sublabel,
+            nominalSize,
+            sizeOption: sizeSpec?.value || `${nominalSize}"`,
+            ansiClass: '150#',
+            zone: paletteItem.defaultZone || 'regulated',
+            isOpen:
+              paletteItem.type === 'bv'
+                ? true
+                : isPurge || isOfftake
+                ? false
+                : undefined,
+            branchFlow: isOfftake ? 0 : undefined,
+            designStdFlow: paletteItem.type === 'outlet' ? 150 : undefined,
+            designPressure: paletteItem.type === 'drs' ? state.sourcePressure : undefined,
+            setpoint: paletteItem.type === 'reg' ? state.reqPressure : undefined,
+            maxScale,
+            gSize,
+          };
+          const nextNodes = [...state.sim.nodes, newNode];
+          return {
+            bom: generateBom(state.calcResults, nextNodes),
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              validationResult: null,
+              nodes: nextNodes,
+              selectedNodeId: id,
+              selectedNodeIds: [id],
+              selectedEdgeId: null,
+            },
+          };
+        }),
+
+      deleteNode: (nodeId) =>
+        set((state) => {
+          if (!nodeId) return state;
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          const nodes = state.sim.nodes.filter((n) => n.id !== nodeId);
+          const edges = state.sim.edges.filter(
+            (e) =>
+              e.from !== nodeId &&
+              e.to !== nodeId &&
+              e.sourceNodeId !== nodeId &&
+              e.targetNodeId !== nodeId
+          );
+          const nextSelected = nodes[0]?.id || null;
+          return {
+            bom: generateBom(state.calcResults, nodes),
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              validationResult: null,
+              nodes,
+              edges,
+              selectedNodeId: nextSelected,
+              selectedNodeIds: nextSelected ? [nextSelected] : [],
+              selectedEdgeId: null,
+            },
+          };
+        }),
+
+      deleteNodes: (nodeIds) =>
+        set((state) => {
+          const idSet = new Set(nodeIds || []);
+          if (idSet.size === 0) return state;
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          const nodes = state.sim.nodes.filter((n) => !idSet.has(n.id));
+          const edges = state.sim.edges.filter(
+            (e) =>
+              !idSet.has(e.from) &&
+              !idSet.has(e.to) &&
+              !idSet.has(e.sourceNodeId) &&
+              !idSet.has(e.targetNodeId)
+          );
+          const nextSelected = nodes[0]?.id || null;
+          return {
+            bom: generateBom(state.calcResults, nodes),
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              validationResult: null,
+              nodes,
+              edges,
+              selectedNodeId: nextSelected,
+              selectedNodeIds: nextSelected ? [nextSelected] : [],
+              selectedEdgeId: null,
+            },
+          };
+        }),
+
+      // --- Miro-Style Wire / Edge Management ---
+      addWire: ({
+        sourceNodeId = null,
+        sourcePort = 'right',
+        sourceTap = null,
+        targetNodeId,
+        targetPort = 'left',
+        wireType = 'pipe',
+        waypoints = [],
+        label = null,
+        showLabel = false,
+      }) =>
+        set((state) => {
+          if (!targetNodeId) return state;
+          if (!sourceTap && (!sourceNodeId || sourceNodeId === targetNodeId)) {
+            return state;
+          }
+
+          if (!sourceTap) {
+            const exists = state.sim.edges.some(
+              (e) =>
+                !e.sourceTap &&
+                (((e.sourceNodeId || e.from) === sourceNodeId &&
+                  (e.targetNodeId || e.to) === targetNodeId &&
+                  (e.sourcePort || '') === sourcePort &&
+                  (e.targetPort || '') === targetPort) ||
+                  ((e.sourceNodeId || e.from) === targetNodeId &&
+                    (e.targetNodeId || e.to) === sourceNodeId &&
+                    (e.sourcePort || '') === targetPort &&
+                    (e.targetPort || '') === sourcePort))
+            );
+            if (exists) return state;
+          }
+
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+
+          const srcNode = sourceNodeId
+            ? state.sim.nodes.find((n) => n.id === sourceNodeId)
+            : null;
+          const dstNode = state.sim.nodes.find((n) => n.id === targetNodeId);
+          const isInst = dstNode?.type === 'pg' || dstNode?.type === 'rv';
+          const isBranch =
+            dstNode?.type === 'purging_point' ||
+            dstNode?.type === 'offtake_point' ||
+            srcNode?.type === 'purging_point' ||
+            srcNode?.type === 'offtake_point';
+
+          const pipeSize =
+            wireType === 'sensing'
+              ? 0.5
+              : (isBranch
+                  ? dstNode?.type === 'purging_point' || dstNode?.type === 'offtake_point'
+                    ? dstNode.nominalSize
+                    : srcNode?.nominalSize
+                  : srcNode?.nominalSize) || 4;
+
+          const sensingInches =
+            state.calcResults?.regulatorSizing?.sensingLineInches || 60;
+          const defaultSensingLabel =
+            label ||
+            (dstNode?.type === 'ssv'
+              ? `10D Sensing (${sensingInches}")`
+              : dstNode?.type === 'reg'
+              ? 'Regulator Impulse'
+              : `10D Sensing (${sensingInches}")`);
+
+          const id = `${wireType === 'sensing' ? 's' : 'w'}-${Date.now()
+            .toString()
+            .slice(-5)}`;
+          const newEdge = {
+            id,
+            from: sourceNodeId || sourceTap?.edgeId || '',
+            to: targetNodeId,
+            sourceNodeId: sourceNodeId || null,
+            sourcePort: sourceTap ? 'tap' : sourcePort,
+            sourceTap: sourceTap ? { edgeId: sourceTap.edgeId, t: sourceTap.t } : null,
+            targetNodeId,
+            targetPort,
+            kind:
+              wireType === 'sensing'
+                ? 'sensing'
+                : isBranch
+                ? 'branch'
+                : isInst
+                ? 'instrument'
+                : 'process',
+            wireType,
+            zone: wireType === 'sensing' ? 'sensing' : srcNode?.zone || 'regulated',
+            nominalSize: pipeSize,
+            pipeSizeInch: pipeSize,
+            waypoints: Array.isArray(waypoints) ? waypoints : [],
+            label: wireType === 'sensing' ? defaultSensingLabel : label || '',
+            showLabel: wireType === 'sensing' ? showLabel !== false : false,
+            labelT: 0.5,
+          };
+
+          return {
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              validationResult: null,
+              edges: [...state.sim.edges, newEdge],
+              selectedEdgeId: id,
+              selectedNodeId: null,
+              selectedNodeIds: [],
+            },
+          };
+        }),
+
+      updateEdge: (edgeId, patch) =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            isCanvasDirty: true,
+            edges: state.sim.edges.map((e) => {
+              if (e.id !== edgeId) return e;
+              const next = { ...e, ...patch };
+              if (patch.pipeSizeInch !== undefined) {
+                next.nominalSize = patch.pipeSizeInch;
+              }
+              if (patch.wireType !== undefined) {
+                next.kind =
+                  patch.wireType === 'sensing'
+                    ? 'sensing'
+                    : e.kind === 'sensing'
+                    ? 'process'
+                    : e.kind;
+              }
+              return next;
+            }),
+          },
+        })),
+
+      resetEdgeRoute: (edgeId) =>
+        set((state) => {
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          return {
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              edges: state.sim.edges.map((e) =>
+                e.id === edgeId ? { ...e, waypoints: [] } : e
+              ),
+            },
+          };
+        }),
+
+      deleteEdge: (edgeId) =>
+        set((state) => {
+          if (!edgeId) return state;
+          const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+          const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          // Also remove any child sensing T-branches anchored solely to the deleted edge
+          const remaining = state.sim.edges.filter(
+            (e) => e.id !== edgeId && e.sourceTap?.edgeId !== edgeId
+          );
+          return {
+            history: { past, future: [] },
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              validationResult: null,
+              edges: remaining,
+              selectedEdgeId:
+                state.sim.selectedEdgeId === edgeId
+                  ? null
+                  : state.sim.selectedEdgeId,
+            },
+          };
+        }),
+
+      // --- Runtime-Only Reset (NEVER overwrites custom nodes, edges, or waypoints!) ---
+      resetSimulation: () =>
+        set((state) => ({
+          sim: {
+            ...state.sim,
+            inletPressure: state.sourcePressure,
+            demandLoad: 100,
+            setpoint: state.reqPressure,
+            tripLimit: Math.max(22, state.reqPressure + 7),
+            rvSetPressure: Math.max(18, state.reqPressure + 3),
+            ssvTripped: false,
+            nodes: state.sim.nodes.map((n) =>
+              n.type === 'bv'
+                ? { ...n, isOpen: true }
+                : n.type === 'purging_point' || n.type === 'offtake_point'
+                ? { ...n, isOpen: false }
+                : n
+            ),
+          },
+        })),
+
+      applyScenarioPreset: (preset) => {
+        const state = get();
+        state.resetSimulation();
+        if (state.sim.simMode === 'edit') {
+          state.startSimulation();
+        }
+        if (preset === 'closed') {
+          set((s) => ({
+            sim: {
+              ...s.sim,
+              nodes: s.sim.nodes.map((n) =>
+                n.id === 'bv-1' || (n.type === 'bv' && n.zone === 'inlet')
+                  ? { ...n, isOpen: false }
+                  : n
+              ),
+            },
+          }));
+        } else if (preset === 'overpressure') {
+          set((s) => ({
+            sim: {
+              ...s.sim,
+              setpoint: Math.max(24, s.sim.tripLimit + 2),
+              ssvTripped: true,
+            },
+          }));
+        }
+      },
+    }),
+    {
+      name: 'cms-auto-designer-v3',
+      version: 3,
+      partialize: (state) => ({
+        activeTab: state.activeTab,
+        theme: state.theme,
+        projectTitle: state.projectTitle,
+        sourcePressure: state.sourcePressure,
+        reqPressure: state.reqPressure,
+        meterRuns: state.meterRuns,
+        constants: state.constants,
+        regulatorBrand: state.regulatorBrand,
+        regulatorModelId: state.regulatorModelId,
+        meterFamily: state.meterFamily,
+        calcResults: state.calcResults,
+        bom: state.bom,
+        sim: {
+          ...state.sim,
+          validationResult: null,
+        },
+      }),
+    }
+  )
+);
