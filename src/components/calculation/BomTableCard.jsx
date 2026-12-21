@@ -12,10 +12,11 @@ export default function BomTableCard() {
   const constants = useCmsStore((s) => s.constants);
   const calcResults = useCmsStore((s) => s.calcResults);
   const setActiveTab = useCmsStore((s) => s.setActiveTab);
+  const sensingLineFactor = calcResults?.regulatorSizing?.sensingLineFactor || 10;
 
   const canvasBom = useMemo(
-    () => aggregateCanvasBom(simNodes, simEdges),
-    [simNodes, simEdges]
+    () => aggregateCanvasBom(simNodes, simEdges, sensingLineFactor),
+    [simNodes, simEdges, sensingLineFactor]
   );
   const bom = canvasBom.items;
 

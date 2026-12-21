@@ -68,7 +68,7 @@ export function generateBom(calcResults, simNodes = []) {
     {
       itemNo: '05',
       name: 'Slam-Shut Valve (SSV)',
-      spec: `${ssvSize}" ${regulatorSizing.selectedRegulator.ansiClass} + 10D (${regulatorSizing.sensingLineInches}") Line`,
+      spec: `${ssvSize}" ${regulatorSizing.selectedRegulator.ansiClass} + ${regulatorSizing.sensingLineFactor || 10}D (${regulatorSizing.sensingLineInches}") Line`,
       rating: ansiShort,
       qty: 1,
       unit: 'No.',

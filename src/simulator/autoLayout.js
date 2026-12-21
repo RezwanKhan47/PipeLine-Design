@@ -9,6 +9,7 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
   const outletSize = calcResults?.pipeSizing?.outletPipe?.nominal || 6;
   const regSize = calcResults?.regulatorSizing?.selectedRegulator?.nominalSize || 2;
   const ssvSize = calcResults?.regulatorSizing?.selectedRegulator?.ssvSize || 3;
+  const sensingFactor = calcResults?.regulatorSizing?.sensingLineFactor || 10;
   const sensingInches = calcResults?.regulatorSizing?.sensingLineInches || 60;
   const runs = calcResults?.meterSizing?.runs || [
     {
@@ -231,7 +232,7 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
           { x: 595, y: mainY + 66 },
           { x: 390, y: mainY + 66 },
         ],
-        label: `10D Sensing (${sensingInches}")`,
+        label: `${sensingFactor}D Sensing (${sensingInches}")`,
         showLabel: true,
         labelT: 0.5,
       },

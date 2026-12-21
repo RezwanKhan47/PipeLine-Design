@@ -7,18 +7,19 @@
 const CATEGORY_ORDER = {
   ij: 1,
   bv: 2,
-  dgf: 3,
-  reducer: 4,
-  expander: 4,
-  ssv: 5,
-  reg: 6,
-  rv: 7,
-  tm: 8,
-  pg: 9,
-  purging_point: 10,
-  offtake_point: 11,
-  tee: 12,
-  sensing_line: 13,
+  fs: 3,
+  dgf: 4,
+  reducer: 5,
+  expander: 5,
+  ssv: 6,
+  reg: 7,
+  rv: 8,
+  tm: 9,
+  pg: 10,
+  purging_point: 11,
+  offtake_point: 12,
+  tee: 13,
+  sensing_line: 14,
 };
 
 const EXCLUDED_VIRTUAL_TYPES = new Set(['drs', 'outlet']);
@@ -58,6 +59,15 @@ function describeNode(node) {
         rating,
         meterRating: '',
         category: 'Valves',
+      };
+    case 'fs':
+      return {
+        groupType: 'fs',
+        name: 'Flanged Filter Separator',
+        spec: `${size} ANSI ${ansi} Coalescing`,
+        rating,
+        meterRating: '',
+        category: 'Filtration',
       };
     case 'dgf':
       return {
@@ -168,7 +178,7 @@ function describeNode(node) {
  * Aggregates all placed physical components & sensing lines into a clean,
  * sorted, grouped Bill of Materials.
  */
-export function aggregateCanvasBom(nodes = [], edges = []) {
+export function aggregateCanvasBom(nodes = [], edges = [], sensingLineFactor = 10) {
   const groups = new Map();
   let boundaryCount = 0;
 
@@ -206,7 +216,10 @@ export function aggregateCanvasBom(nodes = [], edges = []) {
     entry.nodeIds.push(node.id);
   }
 
-  // Count 10D Sensing / Impulse Line Assemblies present on the canvas
+  // Count Sensing / Impulse Line Assemblies present on the canvas
+  const factor = [4, 5, 7, 10].includes(Number(sensingLineFactor))
+    ? Number(sensingLineFactor)
+    : 10;
   const sensingEdges = edges.filter(
     (e) => e.wireType === 'sensing' || e.kind === 'sensing'
   );
@@ -218,7 +231,7 @@ export function aggregateCanvasBom(nodes = [], edges = []) {
       size: '1/2"',
       nominalSize: 0.5,
       ansiClass: 'SS316',
-      name: '10D Sensing Line Assembly',
+      name: `${factor}D Sensing Line Assembly`,
       spec: '1/2" OD SS316 Impulse Tubing w/ Fittings',
       rating: 'SS316 Tube',
       category: 'Instrumentation',

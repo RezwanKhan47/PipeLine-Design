@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 import { SAMPLE_PRESETS } from '../../catalogs/cmsCatalog';
-import { exportToExcel, exportToPdfReport } from '../../simulator/exporters';
+import { exportToExcel, exportToPdfReport, exportOfficialCadPdf } from '../../simulator/exporters';
 import { aggregateCanvasBom } from '../../engine/canvasBomAggregator';
 
 export default function TopNavBar() {
@@ -50,7 +50,12 @@ export default function TopNavBar() {
     setTimeout(() => setSyncFlash(false), 1200);
   };
 
-  const getActiveBom = () => aggregateCanvasBom(simNodes, simEdges).items;
+  const getActiveBom = () =>
+    aggregateCanvasBom(
+      simNodes,
+      simEdges,
+      calcResults?.regulatorSizing?.sensingLineFactor || 10
+    ).items;
 
   const handleExcelExport = () => {
     exportToExcel(
@@ -69,6 +74,17 @@ export default function TopNavBar() {
       calcResults,
       getActiveBom()
     );
+    setExportOpen(false);
+  };
+
+  const handleOfficialCadPdfExport = () => {
+    exportOfficialCadPdf({
+      projectTitle,
+      nodes: simNodes,
+      edges: simEdges,
+      inputs: { sourcePressure, reqPressure, constants },
+      calcResults,
+    });
     setExportOpen(false);
   };
 
@@ -255,6 +271,23 @@ export default function TopNavBar() {
                   </span>
                   <span className="font-body text-body-sm text-on-surface-variant">
                     4 sheets + BOM
+                  </span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={handleOfficialCadPdfExport}
+                className="w-full text-left px-md py-sm hover:bg-surface-container transition-colors flex items-center gap-sm"
+              >
+                <span className="material-symbols-outlined text-headline-md text-on-surface">
+                  architecture
+                </span>
+                <div className="flex flex-col">
+                  <span className="font-label text-label-md text-on-surface">
+                    Export Official PDF (CAD)
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface-variant">
+                    4-zone BGDCL Landscape P&amp;ID
                   </span>
                 </div>
               </button>

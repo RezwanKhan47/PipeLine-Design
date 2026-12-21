@@ -28,6 +28,12 @@ export const PORT_SPECS = {
     { id: 'top', x: 0, y: -18, dx: 0, dy: -1, kind: 'pipe' },
     { id: 'bottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'pipe' },
   ],
+  fs: [
+    { id: 'left', x: -22, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 22, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+    { id: 'top', x: 0, y: -22, dx: 0, dy: -1, kind: 'pipe' },
+    { id: 'bottom', x: 0, y: 24, dx: 0, dy: 1, kind: 'pipe' },
+  ],
   dgf: [
     { id: 'left', x: -22, y: 0, dx: -1, dy: 0, kind: 'pipe' },
     { id: 'right', x: 22, y: 0, dx: 1, dy: 0, kind: 'pipe' },

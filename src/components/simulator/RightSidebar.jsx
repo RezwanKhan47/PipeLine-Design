@@ -9,6 +9,7 @@ const NODE_TYPE_META = {
   ij: { icon: 'electrical_services', subtitle: 'Cathodic Isolation Joint' },
   pg: { icon: 'speed', subtitle: 'Bourdon Pressure Gauge' },
   bv: { icon: 'valve', subtitle: 'Full-Bore Isolation Ball Valve' },
+  fs: { icon: 'filter_list', subtitle: 'Flanged Filter Separator' },
   dgf: { icon: 'filter_alt', subtitle: '5-Micron Dry Gas Filtration' },
   reducer: { icon: 'compress', subtitle: 'Reducer / Expander (Rotatable)' },
   expander: { icon: 'expand', subtitle: 'Reducer / Expander (Rotatable)' },
@@ -28,11 +29,17 @@ export default function RightSidebar({ physics }) {
   const projectTitle = useCmsStore((s) => s.projectTitle);
   const sim = useCmsStore((s) => s.sim);
   const cmsClass = useCmsStore((s) => s.calcResults.cmsClass);
+  const sensingLineFactor = useCmsStore(
+    (s) => s.calcResults?.regulatorSizing?.sensingLineFactor || 10
+  );
+  const sensingLineInches = useCmsStore(
+    (s) => s.calcResults?.regulatorSizing?.sensingLineInches || 60
+  );
   const flashBomHighlight = useCmsStore((s) => s.flashBomHighlight);
 
   const canvasBom = useMemo(
-    () => aggregateCanvasBom(sim.nodes, sim.edges),
-    [sim.nodes, sim.edges]
+    () => aggregateCanvasBom(sim.nodes, sim.edges, sensingLineFactor),
+    [sim.nodes, sim.edges, sensingLineFactor]
   );
 
   const setSimField = useCmsStore((s) => s.setSimField);
@@ -243,7 +250,7 @@ export default function RightSidebar({ physics }) {
                   <div className="min-w-0">
                     <h2 className="font-headline text-headline-md text-on-surface truncate">
                       {(selectedEdge.wireType === 'sensing' || selectedEdge.kind === 'sensing')
-                        ? '10D Sensing Line'
+                        ? `${sensingLineFactor}D Sensing Line`
                         : `${selectedEdge.pipeSizeInch || selectedEdge.nominalSize || 4}" Gas Pipe`}
                     </h2>
                     <span className="font-body text-body-sm text-on-surface-variant block truncate">
@@ -343,7 +350,7 @@ export default function RightSidebar({ physics }) {
                           : 'bg-surface-container-low text-on-surface-variant border-outline hover:border-tertiary'
                       }`}
                     >
-                      10D Sensing
+                      {sensingLineFactor}D Sensing
                     </button>
                   </div>
                 </div>
@@ -374,7 +381,7 @@ export default function RightSidebar({ physics }) {
                     <input
                       type="text"
                       value={selectedEdge.label || ''}
-                      placeholder='e.g. 10D Sensing (60")'
+                      placeholder={`e.g. ${sensingLineFactor}D Sensing (${sensingLineInches}")`}
                       onChange={(e) =>
                         updateEdge(selectedEdge.id, {
                           label: e.target.value,
@@ -384,7 +391,11 @@ export default function RightSidebar({ physics }) {
                       className="bg-surface-container-low border border-outline rounded-xs px-sm py-xs font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
                     />
                     <div className="flex flex-wrap gap-xs">
-                      {['10D Sensing (60")', 'SSV Impulse', 'Regulator Impulse'].map(
+                      {[
+                        `${sensingLineFactor}D Sensing (${sensingLineInches}")`,
+                        'SSV Impulse',
+                        'Regulator Impulse',
+                      ].map(
                         (presetLabel) => (
                           <button
                             key={presetLabel}

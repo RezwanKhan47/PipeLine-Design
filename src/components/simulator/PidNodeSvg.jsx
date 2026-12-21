@@ -1,15 +1,410 @@
 import React, { useState } from 'react';
 import { getNodePortsWorld } from '../../simulator/portUtils';
+import { psigToBargLabel } from '../../simulator/cadSvgRenderer';
+
+const CAD_FONT = "'Arial', 'Helvetica Neue', 'Inter', sans-serif";
+
+function getCadSizeLabel(node) {
+  if (node.sizeOption && !/psig/i.test(node.sizeOption)) {
+    return node.sizeOption;
+  }
+  if (node.nominalSize !== undefined && node.nominalSize !== null) {
+    return `${node.nominalSize}"`;
+  }
+  return '4"';
+}
+
+/**
+ * Pure monochrome Draw.io-matched CAD symbol renderer for `renderMode="cad-print"`.
+ * Pure #000000 strokes, #FFFFFF fills (or #000000 for arrowheads/dots), zero CSS animations,
+ * zero interactive overlays or LCD displays, crisp 1px–1.35px technical line weights.
+ */
+function renderCadPrintNode(node, cadContext = {}) {
+  const {
+    inletPressurePsig = 60,
+    outletPressurePsig = 15,
+    isPairedSsv = false,
+    pairedSsv = null,
+    connectedPorts = new Set(),
+  } = cadContext;
+
+  const rotation = Number(node.rotation) || 0;
+  const rotTransform = rotation ? `rotate(${rotation})` : undefined;
+  const size = getCadSizeLabel(node);
+  const tx = `translate(${Number(node.x || 0).toFixed(1)}, ${Number(node.y || 0).toFixed(1)})`;
+
+  switch (node.type) {
+    case 'drs': {
+      const topLine =
+        !node.label || /^(drs inlet|inlet source|cms inlet source)$/i.test(node.label.trim())
+          ? 'GTCL'
+          : node.label.trim();
+      const bargText = `${size} ${psigToBargLabel(inletPressurePsig)}`;
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="drs">
+          <g transform={rotTransform}>
+            <line x1="-42" y1="0" x2="36" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <polygon points="44,0 34,-4 36.5,0 34,4" fill="#000000" />
+            <line x1="42" y1="0" x2="46" y2="0" stroke="#000000" strokeWidth="1.25" />
+          </g>
+          <text x="0" y="-7" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9.5" fontWeight="600" fill="#000000">
+            {topLine}
+          </text>
+          <text x="0" y="13" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {bargText}
+          </text>
+        </g>
+      );
+    }
+
+    case 'outlet': {
+      const topLine =
+        !node.label || /^outlet source$/i.test(node.label.trim())
+          ? 'Customer Outlet'
+          : node.label.trim();
+      const bargText = `${size} ${psigToBargLabel(outletPressurePsig)}`;
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="outlet">
+          <g transform={rotTransform}>
+            <line x1="-57" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <polygon points="30,0 20,-4 22.5,0 20,4" fill="#000000" />
+          </g>
+          <text x="-14" y="-7" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9.5" fontWeight="600" fill="#000000">
+            {topLine}
+          </text>
+          <text x="-14" y="13" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {bargText}
+          </text>
+        </g>
+      );
+    }
+
+    case 'bv':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="bv">
+          <g transform={rotTransform}>
+            <line x1="-20" y1="0" x2="-17" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="17" y1="0" x2="20" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="-17" y1="-10" x2="-17" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <line x1="17" y1="-10" x2="17" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <polygon points="-15,-9 0,0 -15,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="15,-9 0,0 15,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <circle cx="0" cy="0" r="3.8" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+          </g>
+          <text x="0" y="-14" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} BV`}
+          </text>
+        </g>
+      );
+
+    case 'ij':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="ij">
+          <g transform={rotTransform}>
+            <line x1="-16" y1="0" x2="-5" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="5" y1="0" x2="16" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <rect x="-5" y="-11" width="10" height="22" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <line x1="0" y1="-11" x2="0" y2="11" stroke="#000000" strokeWidth="1.1" />
+          </g>
+          <text x="0" y="23" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} IJ`}
+          </text>
+        </g>
+      );
+
+    case 'fs':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="fs">
+          <g transform={rotTransform}>
+            <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="-20" y1="-10" x2="-20" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <line x1="20" y1="-10" x2="20" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <polygon points="0,-14 14,0 0,14 -14,0" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <line x1="0" y1="-13" x2="0" y2="13" stroke="#000000" strokeWidth="0.95" strokeDasharray="2.5 2" />
+            <line x1="0" y1="14" x2="0" y2="21" stroke="#000000" strokeWidth="1.1" />
+            <line x1="-4" y1="21" x2="4" y2="21" stroke="#000000" strokeWidth="1.1" />
+          </g>
+          <text x="0" y="-18" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} FS`}
+          </text>
+        </g>
+      );
+
+    case 'dgf':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="dgf">
+          <g transform={rotTransform}>
+            <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <rect x="-13" y="-17" width="26" height="34" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-5" y1="-14" x2="-5" y2="14" stroke="#000000" strokeWidth="0.9" strokeDasharray="3 2" />
+            <line x1="5" y1="-14" x2="5" y2="14" stroke="#000000" strokeWidth="0.9" strokeDasharray="3 2" />
+          </g>
+          <text x="0" y="-21" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} DGF`}
+          </text>
+        </g>
+      );
+
+    case 'reducer':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="reducer">
+          <g transform={rotTransform}>
+            <line x1="-18" y1="0" x2="-11" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="11" y1="0" x2="18" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <polygon points="-11,-10 11,-5.5 11,5.5 -11,10" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+          </g>
+        </g>
+      );
+
+    case 'expander':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="expander">
+          <g transform={rotTransform}>
+            <line x1="-18" y1="0" x2="-11" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="11" y1="0" x2="18" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <polygon points="-11,-5.5 11,-10 11,10 -11,5.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+          </g>
+        </g>
+      );
+
+    case 'ssv': {
+      const hasTop = connectedPorts.has('sensingTop');
+      const hasBottom = connectedPorts.has('sensingBottom');
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="ssv">
+          <g transform={rotTransform}>
+            <line x1="-18" y1="0" x2="-15" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="15" y1="0" x2="18" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" strokeWidth="1.35" />
+            {!isPairedSsv && (
+              <line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" strokeWidth="1.35" />
+            )}
+            <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="14,-8.5 0,0 14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <line x1="0" y1="0" x2="0" y2="-28" stroke="#000000" strokeWidth="1.1" />
+            <line x1="-4" y1="-10" x2="4" y2="-13" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-4" y1="-14.5" x2="4" y2="-17.5" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-4" y1="-19" x2="4" y2="-22" stroke="#000000" strokeWidth="0.95" />
+            <rect x="-8" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.1" />
+            {hasTop && <line x1="0" y1="-33" x2="0" y2="-44" stroke="#000000" strokeWidth="0.9" />}
+            {hasBottom && <line x1="0" y1="0" x2="0" y2="16" stroke="#000000" strokeWidth="0.9" />}
+          </g>
+          {!isPairedSsv && (
+            <text x="0" y="-38" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+              {`${size} SSV`}
+            </text>
+          )}
+        </g>
+      );
+    }
+
+    case 'reg': {
+      const hasTop = connectedPorts.has('sensingTop');
+      const hasBottom = connectedPorts.has('sensingBottom');
+      const midX = pairedSsv ? ((pairedSsv.x - node.x) / 2).toFixed(1) : '0';
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="reg">
+          <g transform={rotTransform}>
+            <line x1="-22" y1="0" x2="-17" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="17" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
+            {!pairedSsv && (
+              <line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            )}
+            <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <polygon points="-16,-8.5 0,0 -16,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="16,-8.5 0,0 16,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <line x1="0" y1="0" x2="0" y2="-18" stroke="#000000" strokeWidth="1.1" />
+            <path d="M -11 -18 A 11 11 0 0 1 11 -18 Z" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            {hasTop && <line x1="0" y1="-29" x2="0" y2="-37" stroke="#000000" strokeWidth="0.9" />}
+            {hasBottom && <line x1="0" y1="0" x2="0" y2="16" stroke="#000000" strokeWidth="0.9" />}
+          </g>
+          {pairedSsv ? (
+            <>
+              <text x={midX} y="-47" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+                {`${size} Regulator`}
+              </text>
+              <text x={midX} y="-37" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+                with SSV
+              </text>
+            </>
+          ) : (
+            <text x="0" y="-34" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+              {`${size} Regulator`}
+            </text>
+          )}
+        </g>
+      );
+    }
+
+    case 'rv':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="rv">
+          <g transform={rotTransform}>
+            <line x1="0" y1="4" x2="0" y2="-3" stroke="#000000" strokeWidth="1.1" />
+            <line x1="-5" y1="-3" x2="5" y2="-3" stroke="#000000" strokeWidth="1.15" />
+            <polygon points="-4,-3 4,-3 0,-8" fill="#FFFFFF" stroke="#000000" strokeWidth="1" />
+            <polygon points="-4,-13 4,-13 0,-8" fill="#FFFFFF" stroke="#000000" strokeWidth="1" />
+            <circle cx="0" cy="-8" r="1.8" fill="#FFFFFF" stroke="#000000" strokeWidth="0.9" />
+            <line x1="-5" y1="-13" x2="5" y2="-13" stroke="#000000" strokeWidth="1.15" />
+            <line x1="0" y1="-13" x2="0" y2="-26" stroke="#000000" strokeWidth="1.1" />
+            <polygon points="0,-27 -2.6,-22 2.6,-22" fill="#000000" />
+            <line x1="0" y1="-27" x2="11" y2="-27" stroke="#000000" strokeWidth="1.1" />
+            <polygon points="1,-27 5.5,-29.4 5.5,-24.6" fill="#000000" />
+            <line x1="11" y1="-31" x2="11" y2="-23" stroke="#000000" strokeWidth="1.1" />
+            <path d="M 11 -27 L 11 -40 C 11 -48, 21 -48, 21 -40 L 21 -35" fill="none" stroke="#000000" strokeWidth="1.15" />
+          </g>
+          <text x="16" y="-12" textAnchor="start" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            {`${size} Relief Valve`}
+          </text>
+        </g>
+      );
+
+    case 'pg':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="pg">
+          <g transform={rotTransform}>
+            <line x1="0" y1="20" x2="0" y2="6" stroke="#000000" strokeWidth="1.15" />
+            <circle cx="0" cy="-4" r="10" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-5" y1="1" x2="4.5" y2="-8.5" stroke="#000000" strokeWidth="1.05" />
+            <polygon points="6,-10 1.8,-8.8 4.8,-5.8" fill="#000000" />
+          </g>
+          <text x="0" y="-18" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="600" fill="#000000">
+            PG
+          </text>
+        </g>
+      );
+
+    case 'tm': {
+      const portSpan = (Number(node.nominalSize) || 4) < 4 ? 22 : 26;
+      const gSize = node.gSize || 'G-250';
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="tm">
+          <g transform={rotTransform}>
+            <line x1={-portSpan} y1="0" x2="-18" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="18" y1="0" x2={portSpan} y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="-18" y1="-11" x2="-18" y2="11" stroke="#000000" strokeWidth="1.35" />
+            <line x1="18" y1="-11" x2="18" y2="11" stroke="#000000" strokeWidth="1.35" />
+            <rect x="-15" y="-13" width="30" height="26" rx="2" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <path
+              d="M 0 -9.5 C 4.5 -9.5, 4.5 -2, 0 0 C -4.5 2, -4.5 9.5, 0 9.5 C 4.5 9.5, 4.5 2, 0 0 C -4.5 -2, -4.5 -9.5, 0 -9.5 Z"
+              fill="none"
+              stroke="#000000"
+              strokeWidth="1.05"
+            />
+            <circle cx="0" cy="0" r="1.5" fill="#000000" />
+          </g>
+          <text x="0" y="25" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            {`${size} ${gSize}`}
+          </text>
+          <text x="0" y="35" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            Turbine Meter
+          </text>
+        </g>
+      );
+    }
+
+    case 'purging_point':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="purging_point">
+          <g transform={rotTransform}>
+            <line x1="0" y1="26" x2="0" y2="14" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-6" y1="14" x2="6" y2="14" stroke="#000000" strokeWidth="1.2" />
+            <polygon points="-5,14 5,14 0,6" fill="#FFFFFF" stroke="#000000" strokeWidth="1.05" />
+            <polygon points="-5,-2 5,-2 0,6" fill="#FFFFFF" stroke="#000000" strokeWidth="1.05" />
+            <circle cx="0" cy="6" r="2" fill="#FFFFFF" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-6" y1="-2" x2="6" y2="-2" stroke="#000000" strokeWidth="1.2" />
+            <line x1="0" y1="-2" x2="0" y2="-11" stroke="#000000" strokeWidth="1.15" />
+            <circle cx="0" cy="-16" r="5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+          </g>
+          <text x="0" y="-25" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            {`${size} Purge`}
+          </text>
+        </g>
+      );
+
+    case 'offtake_point':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="offtake_point">
+          <g transform={rotTransform}>
+            <line x1="0" y1="-26" x2="0" y2="-14" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-6.5" y1="-14" x2="6.5" y2="-14" stroke="#000000" strokeWidth="1.2" />
+            <polygon points="-6,-14 6,-14 0,-4" fill="#FFFFFF" stroke="#000000" strokeWidth="1.05" />
+            <polygon points="-6,6 6,6 0,-4" fill="#FFFFFF" stroke="#000000" strokeWidth="1.05" />
+            <circle cx="0" cy="-4" r="2.2" fill="#FFFFFF" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-6.5" y1="6" x2="6.5" y2="6" stroke="#000000" strokeWidth="1.2" />
+            <line x1="0" y1="6" x2="0" y2="16" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-10" y1="16" x2="10" y2="16" stroke="#000000" strokeWidth="2" />
+            <line x1="-7" y1="20" x2="7" y2="20" stroke="#000000" strokeWidth="1.1" />
+          </g>
+          <text x="0" y="32" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            {`${size} Offtake`}
+          </text>
+        </g>
+      );
+
+    case 'tee': {
+      const dirs = {
+        left: [-16, 0],
+        right: [16, 0],
+        top: [0, -16],
+        bottom: [0, 16],
+      };
+      const arms =
+        connectedPorts.size === 0
+          ? [['default', -16, 0, 16, 0]]
+          : Array.from(connectedPorts)
+              .filter((pid) => dirs[pid])
+              .map((pid) => [pid, 0, 0, dirs[pid][0], dirs[pid][1]]);
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="tee">
+          <g transform={rotTransform}>
+            {arms.map(([k, x1, y1, x2, y2]) => (
+              <line
+                key={k}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="#000000"
+                strokeWidth="1.25"
+                strokeLinecap="square"
+              />
+            ))}
+            {connectedPorts.size >= 3 && <circle cx="0" cy="0" r="2.4" fill="#000000" />}
+          </g>
+        </g>
+      );
+    }
+
+    default:
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type={node.type || 'generic'}>
+          <g transform={rotTransform}>
+            <rect x="-20" y="-12" width="40" height="24" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+          </g>
+          <text x="0" y="3" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fill="#000000">
+            {node.label || node.type}
+          </text>
+        </g>
+      );
+  }
+}
 
 /**
  * Industrial SVG Renderer for all P&ID Equipment Nodes.
- * Supports full rotation (click rotate handle for +90°, or drag rotate handle smoothly),
- * magnetic Miro-style connection port handles, validation alert pulsing,
- * multi-selection highlight, and crisp light/dark theme adaptation.
+ * Supports dual `renderMode`:
+ * - 'interactive' (default): full colorful animated live simulator with rotation, ports, and telemetry.
+ * - 'cad-print': crisp monochrome #000000/#FFFFFF Draw.io CAD symbols with zero animations or UI chrome.
  */
 export default function PidNodeSvg({
   node,
   state,
+  renderMode = 'interactive',
+  cadContext,
   selected,
   showRotateHandle = true,
   isWiringActive = false,
@@ -27,6 +422,10 @@ export default function PidNodeSvg({
 }) {
   const [hovered, setHovered] = useState(false);
   const [hoveredPortId, setHoveredPortId] = useState(null);
+
+  if (renderMode === 'cad-print') {
+    return renderCadPrintNode(node, cadContext);
+  }
   const st = state || {
     pressurized: false,
     pressureIn: 0,
@@ -225,7 +624,7 @@ export default function PidNodeSvg({
             >
               <title>
                 {isSensingPort
-                  ? `${port.id === 'sensingTop' ? 'Top' : 'Bottom'} Sensing Port (10D Impulse)`
+                  ? `${port.id === 'sensingTop' ? 'Top' : 'Bottom'} Sensing Port (Impulse Line)`
                   : 'Drag from port to wire pipe'}
               </title>
               <circle cx="0" cy="0" r={hitR} fill="transparent" />
@@ -492,6 +891,48 @@ export default function PidNodeSvg({
         </g>
       );
     }
+
+    case 'fs':
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            {/* Left & right flanges */}
+            <line x1="-22" y1="-12" x2="-22" y2="12" stroke={palette.strokeNeutral} strokeWidth="2" />
+            <line x1="22" y1="-12" x2="22" y2="12" stroke={palette.strokeNeutral} strokeWidth="2" />
+            {/* Separator diamond vessel */}
+            <polygon
+              points="0,-20 18,0 0,20 -18,0"
+              fill={palette.surface}
+              stroke={palette.strokeNeutral}
+              strokeWidth="2"
+            />
+            <line
+              x1="0"
+              y1="-18"
+              x2="0"
+              y2="18"
+              stroke={palette.inletStroke}
+              strokeWidth="1.5"
+              strokeDasharray="3 2"
+            />
+            {/* Bottom drain stub */}
+            <line x1="0" y1="20" x2="0" y2="26" stroke={palette.strokeNeutral} strokeWidth="1.75" />
+            <line x1="-5" y1="26" x2="5" y2="26" stroke={palette.strokeNeutral} strokeWidth="1.75" />
+          </g>
+          <text
+            x="0"
+            y="42"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.inkMuted}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(48, 52)}
+        </g>
+      );
 
     case 'dgf':
       return (

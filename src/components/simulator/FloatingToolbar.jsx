@@ -1,9 +1,13 @@
 import React from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
-import { exportCanvasPng, exportToDrawio } from '../../simulator/exporters';
+import { exportCanvasPng, exportToDrawio, exportOfficialCadPdf } from '../../simulator/exporters';
 
 export default function FloatingToolbar({ svgRef }) {
   const projectTitle = useCmsStore((s) => s.projectTitle);
+  const sourcePressure = useCmsStore((s) => s.sourcePressure);
+  const reqPressure = useCmsStore((s) => s.reqPressure);
+  const constants = useCmsStore((s) => s.constants);
+  const calcResults = useCmsStore((s) => s.calcResults);
   const sim = useCmsStore((s) => s.sim);
   const history = useCmsStore((s) => s.history);
   const setSimField = useCmsStore((s) => s.setSimField);
@@ -200,6 +204,26 @@ export default function FloatingToolbar({ svgRef }) {
 
       {/* Export Buttons */}
       <div className="flex items-center gap-xs">
+        <button
+          id="btn-export-official-pdf"
+          type="button"
+          onClick={() =>
+            exportOfficialCadPdf({
+              projectTitle,
+              nodes: sim.nodes,
+              edges: sim.edges,
+              inputs: { sourcePressure, reqPressure, constants },
+              calcResults,
+            })
+          }
+          title="Export Monochrome CAD P&ID in 4-zone BGDCL Landscape PDF format"
+          className="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-primary text-on-primary hover:bg-on-primary-container font-label text-label-sm transition-colors"
+        >
+          <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+            picture_as_pdf
+          </span>
+          <span>Export Official PDF</span>
+        </button>
         <button
           type="button"
           onClick={() => exportCanvasPng(svgRef?.current, projectTitle)}

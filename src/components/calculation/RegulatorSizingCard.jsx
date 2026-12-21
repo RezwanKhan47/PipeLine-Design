@@ -5,8 +5,13 @@ import { REGULATOR_BRANDS, getBrandById } from '../../catalogs/regulatorCatalog'
 export default function RegulatorSizingCard() {
   const regulatorBrand = useCmsStore((s) => s.regulatorBrand);
   const regulatorModelId = useCmsStore((s) => s.regulatorModelId);
+  const constants = useCmsStore((s) => s.constants);
+  const reqPressure = useCmsStore((s) => s.reqPressure);
   const setRegulatorBrand = useCmsStore((s) => s.setRegulatorBrand);
   const setRegulatorModel = useCmsStore((s) => s.setRegulatorModel);
+  const updateConstant = useCmsStore((s) => s.updateConstant);
+  const resetP1ToAuto = useCmsStore((s) => s.resetP1ToAuto);
+  const resetP2ToAuto = useCmsStore((s) => s.resetP2ToAuto);
   const { regulatorSizing, pipeSizing } = useCmsStore((s) => s.calcResults);
 
   const currentBrand = getBrandById(regulatorBrand);
@@ -50,6 +55,113 @@ export default function RegulatorSizingCard() {
       </header>
 
       <div className="p-lg flex flex-col gap-lg">
+        {/* Inline Decoupled Regulator P1 & P2 Pressure Bar */}
+        <div className="border border-outline rounded-sm p-md bg-surface-container-low grid grid-cols-1 md:grid-cols-3 gap-md items-center">
+          <div className="flex flex-col gap-xs">
+            <div className="flex items-center justify-between gap-xs">
+              <label
+                htmlFor="reg-card-p1"
+                className="font-label text-label-sm uppercase text-on-surface-variant"
+              >
+                Regulator Inlet (P1)
+              </label>
+              {constants.isP1Custom ? (
+                <div className="inline-flex items-center gap-xs">
+                  <span className="px-1.5 py-0.5 rounded-xs bg-tertiary-container text-on-tertiary-container font-mono text-[10px] font-semibold">
+                    Custom
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetP1ToAuto}
+                    title="Re-link P1 to Min Operating Pressure"
+                    className="px-1.5 py-0.5 rounded-xs bg-surface hover:bg-primary-container text-primary border border-outline font-label text-[10px] font-semibold transition-colors"
+                  >
+                    Auto
+                  </button>
+                </div>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold">
+                  Auto
+                </span>
+              )}
+            </div>
+            <div className="flex items-center bg-surface border border-outline rounded-xs px-sm py-xs focus-within:border-primary gap-xs">
+              <input
+                id="reg-card-p1"
+                type="number"
+                step="any"
+                value={regulatorSizing.p1Psig}
+                onChange={(e) => updateConstant('regulatorP1Psig', e.target.value)}
+                className="w-20 border-0 p-0 font-mono text-mono-md text-process-inlet focus:ring-0 tabular-nums bg-transparent"
+              />
+              <span className="font-mono text-mono-sm text-on-surface-variant">
+                psig
+              </span>
+              <span className="ml-auto font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                ({regulatorSizing.p1Psia.toFixed(2)} psia)
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-xs">
+            <div className="flex items-center justify-between gap-xs">
+              <label
+                htmlFor="reg-card-p2"
+                className="font-label text-label-sm uppercase text-on-surface-variant"
+              >
+                Regulator Outlet (P2)
+              </label>
+              {constants.isP2Custom ? (
+                <div className="inline-flex items-center gap-xs">
+                  <span className="px-1.5 py-0.5 rounded-xs bg-tertiary-container text-on-tertiary-container font-mono text-[10px] font-semibold">
+                    Custom
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetP2ToAuto}
+                    title="Re-link P2 to Required Pressure"
+                    className="px-1.5 py-0.5 rounded-xs bg-surface hover:bg-primary-container text-primary border border-outline font-label text-[10px] font-semibold transition-colors"
+                  >
+                    Auto
+                  </button>
+                </div>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold">
+                  Auto
+                </span>
+              )}
+            </div>
+            <div className="flex items-center bg-surface border border-outline rounded-xs px-sm py-xs focus-within:border-primary gap-xs">
+              <input
+                id="reg-card-p2"
+                type="number"
+                step="any"
+                value={constants.regulatorP2Psig ?? reqPressure}
+                onChange={(e) => updateConstant('regulatorP2Psig', e.target.value)}
+                className="w-20 border-0 p-0 font-mono text-mono-md text-on-secondary-container focus:ring-0 tabular-nums bg-transparent"
+              />
+              <span className="font-mono text-mono-sm text-on-surface-variant">
+                psig
+              </span>
+              <span className="ml-auto font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                ({regulatorSizing.p2Psia.toFixed(2)} psia)
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-xs bg-surface border border-outline rounded-xs px-md py-sm">
+            <span className="font-label text-label-sm uppercase text-on-surface-variant">
+              Pressure Differential (ΔP)
+            </span>
+            <span className="font-mono text-mono-md text-on-surface tabular-nums">
+              ΔP = {regulatorSizing.deltaP.toFixed(2)} psi
+            </span>
+            <span className="font-body text-body-sm text-on-surface-variant">
+              P1 = {regulatorSizing.p1Psig} psig · P2 = {regulatorSizing.p2Psig} psig
+            </span>
+          </div>
+        </div>
+
         {/* 3 Core Engineering Metric Tiles */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-lg">
           <div className="bg-surface-container-low border border-outline rounded-sm p-md flex flex-col gap-xs">
@@ -89,9 +201,36 @@ export default function RegulatorSizingCard() {
           </div>
 
           <div className="bg-surface-container-low border border-outline rounded-sm p-md flex flex-col gap-xs">
-            <span className="font-label text-label-sm uppercase text-on-surface-variant">
-              SSV Sensing Line
-            </span>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                SSV Sensing Line
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Sensing line multiplier"
+                className="inline-flex items-center gap-0.5 bg-surface border border-outline rounded-xs p-0.5"
+              >
+                {[4, 5, 7, 10].map((factor) => {
+                  const active = (regulatorSizing.sensingLineFactor || 10) === factor;
+                  return (
+                    <button
+                      key={factor}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updateConstant('sensingLineFactor', factor)}
+                      className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[10px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-primary text-on-primary'
+                          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                      }`}
+                    >
+                      {factor}D
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <span className="font-mono text-mono-xl text-on-surface tabular-nums">
               {regulatorSizing.sensingLineLabel}
             </span>

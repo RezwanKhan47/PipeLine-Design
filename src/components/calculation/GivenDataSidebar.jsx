@@ -14,6 +14,9 @@ export default function GivenDataSidebar() {
   const setSourcePressure = useCmsStore((s) => s.setSourcePressure);
   const setReqPressure = useCmsStore((s) => s.setReqPressure);
   const updateConstant = useCmsStore((s) => s.updateConstant);
+  const resetP1ToAuto = useCmsStore((s) => s.resetP1ToAuto);
+  const resetP2ToAuto = useCmsStore((s) => s.resetP2ToAuto);
+  const resetMeterLinePToAuto = useCmsStore((s) => s.resetMeterLinePToAuto);
   const resetInputs = useCmsStore((s) => s.resetInputs);
   const syncToSimulator = useCmsStore((s) => s.syncToSimulator);
 
@@ -218,25 +221,122 @@ export default function GivenDataSidebar() {
               id="accordion-constants-panel"
               className="border-t border-outline p-md bg-surface grid grid-cols-2 gap-sm"
             >
-              <label className="flex flex-col gap-xs">
+              <label className="col-span-2 flex flex-col gap-xs">
                 <span className="font-label text-label-sm text-on-surface-variant">
-                  Min Operating Press.
+                  Min Operating Press. (Inlet Pipe)
                 </span>
                 <div className="flex items-center border border-outline rounded-xs px-sm py-xs focus-within:border-primary">
                   <input
                     id="const-min-p"
                     type="number"
-                    value={constants.minOperatingPressure}
+                    step="any"
+                    value={constants.minOperatingPressurePsig ?? constants.minOperatingPressure}
                     onChange={(e) =>
-                      updateConstant('minOperatingPressure', e.target.value)
+                      updateConstant('minOperatingPressurePsig', e.target.value)
                     }
                     className="w-full border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
                   />
-                  <span className="font-mono text-mono-sm text-on-surface-variant">
+                  <span className="font-mono text-mono-sm text-on-surface-variant shrink-0">
                     psig
                   </span>
                 </div>
               </label>
+
+              <div className="col-span-2 flex flex-col gap-xs">
+                <div className="flex items-center justify-between gap-xs">
+                  <label
+                    htmlFor="const-reg-p1"
+                    className="font-label text-label-sm text-on-surface-variant"
+                  >
+                    Regulator Inlet Press. (P1)
+                  </label>
+                  {constants.isP1Custom ? (
+                    <div className="inline-flex items-center gap-xs">
+                      <span className="px-1.5 py-0.5 rounded-xs bg-tertiary-container text-on-tertiary-container font-mono text-[10px] font-semibold">
+                        Custom
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetP1ToAuto}
+                        title="Re-link P1 to Min Operating Pressure"
+                        className="px-1.5 py-0.5 rounded-xs bg-surface-container hover:bg-primary-container text-primary font-label text-[10px] font-semibold transition-colors"
+                      >
+                        Auto
+                      </button>
+                    </div>
+                  ) : (
+                    <span
+                      title="Auto-synced with Min Operating Pressure"
+                      className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold"
+                    >
+                      Auto
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center border border-outline rounded-xs px-sm py-xs focus-within:border-primary">
+                  <input
+                    id="const-reg-p1"
+                    type="number"
+                    step="any"
+                    value={
+                      constants.regulatorP1Psig ??
+                      constants.minOperatingPressurePsig ??
+                      constants.minOperatingPressure
+                    }
+                    onChange={(e) => updateConstant('regulatorP1Psig', e.target.value)}
+                    className="w-full border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
+                  />
+                  <span className="font-mono text-mono-sm text-on-surface-variant shrink-0">
+                    psig
+                  </span>
+                </div>
+              </div>
+
+              <div className="col-span-2 flex flex-col gap-xs">
+                <div className="flex items-center justify-between gap-xs">
+                  <label
+                    htmlFor="const-reg-p2"
+                    className="font-label text-label-sm text-on-surface-variant"
+                  >
+                    Regulator Outlet Press. (P2)
+                  </label>
+                  {constants.isP2Custom ? (
+                    <div className="inline-flex items-center gap-xs">
+                      <span className="px-1.5 py-0.5 rounded-xs bg-tertiary-container text-on-tertiary-container font-mono text-[10px] font-semibold">
+                        Custom
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetP2ToAuto}
+                        title="Re-link P2 to Required Pressure"
+                        className="px-1.5 py-0.5 rounded-xs bg-surface-container hover:bg-primary-container text-primary font-label text-[10px] font-semibold transition-colors"
+                      >
+                        Auto
+                      </button>
+                    </div>
+                  ) : (
+                    <span
+                      title="Auto-synced with Required Pressure"
+                      className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold"
+                    >
+                      Auto
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center border border-outline rounded-xs px-sm py-xs focus-within:border-primary">
+                  <input
+                    id="const-reg-p2"
+                    type="number"
+                    step="any"
+                    value={constants.regulatorP2Psig ?? reqPressure}
+                    onChange={(e) => updateConstant('regulatorP2Psig', e.target.value)}
+                    className="w-full border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
+                  />
+                  <span className="font-mono text-mono-sm text-on-surface-variant shrink-0">
+                    psig
+                  </span>
+                </div>
+              </div>
 
               <label className="flex flex-col gap-xs">
                 <span className="font-label text-label-sm text-on-surface-variant">
@@ -331,6 +431,154 @@ export default function GivenDataSidebar() {
                   </span>
                 </div>
               </label>
+
+              <div className="col-span-2 flex flex-col gap-xs pt-xs border-t border-outline">
+                <div className="flex items-center justify-between gap-xs">
+                  <span className="font-label text-label-sm text-on-surface-variant">
+                    SSV Sensing Line Factor
+                  </span>
+                  <span className="font-mono text-mono-sm text-primary tabular-nums">
+                    {calcResults.regulatorSizing.sensingLineFactor}D = {calcResults.regulatorSizing.sensingLineInches}&quot;
+                  </span>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="SSV Sensing Line Factor"
+                  className="grid grid-cols-4 gap-xs"
+                >
+                  {[4, 5, 7, 10].map((factor) => {
+                    const active = (Number(constants.sensingLineFactor) || 10) === factor;
+                    return (
+                      <button
+                        key={factor}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => updateConstant('sensingLineFactor', factor)}
+                        className={`py-xs rounded-xs border font-mono text-mono-sm transition-colors ${
+                          active
+                            ? 'bg-primary text-on-primary border-primary font-semibold'
+                            : 'bg-surface-container-low text-on-surface-variant border-outline hover:border-primary hover:text-on-surface'
+                        }`}
+                      >
+                        {factor}D
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Global Metering Pressure & Pressure Factor (PF) Controls */}
+              <div className="col-span-2 flex flex-col gap-sm pt-sm border-t border-outline">
+                <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                  Metering Pressure &amp; PF
+                </span>
+
+                <div className="flex flex-col gap-xs">
+                  <div className="flex items-center justify-between gap-xs">
+                    <label
+                      htmlFor="const-meter-line-p"
+                      className="font-label text-label-sm text-on-surface-variant"
+                    >
+                      Meter Line Press.
+                    </label>
+                    {constants.isMeterLinePCustom ? (
+                      <div className="inline-flex items-center gap-xs">
+                        <span className="px-1.5 py-0.5 rounded-xs bg-tertiary-container text-on-tertiary-container font-mono text-[10px] font-semibold">
+                          Custom
+                        </span>
+                        <button
+                          type="button"
+                          onClick={resetMeterLinePToAuto}
+                          title="Re-link Meter Line Pressure to Required Pressure"
+                          className="px-1.5 py-0.5 rounded-xs bg-surface-container hover:bg-primary-container text-primary font-label text-[10px] font-semibold transition-colors"
+                        >
+                          Auto
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        title="Auto-synced with Required Pressure"
+                        className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold"
+                      >
+                        Auto
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center border border-outline rounded-xs px-sm py-xs focus-within:border-primary">
+                    <input
+                      id="const-meter-line-p"
+                      type="number"
+                      step="any"
+                      value={constants.meterLinePressurePsig ?? reqPressure}
+                      onChange={(e) =>
+                        updateConstant('meterLinePressurePsig', e.target.value)
+                      }
+                      className="w-full border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
+                    />
+                    <span className="font-mono text-mono-sm text-on-surface-variant shrink-0">
+                      psig
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-xs">
+                  <div className="flex items-center justify-between gap-xs">
+                    <span className="font-label text-label-sm text-on-surface-variant">
+                      Pressure Factor (PF)
+                    </span>
+                    <span className="font-mono text-mono-sm text-primary tabular-nums">
+                      {calcResults.meterSizing.pressureFactor.toFixed(4)}
+                    </span>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Pressure Factor Mode"
+                    className="grid grid-cols-2 gap-xs"
+                  >
+                    {['auto', 'custom'].map((mode) => {
+                      const active = (constants.pressureFactorMode || 'auto') === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => updateConstant('pressureFactorMode', mode)}
+                          className={`py-xs rounded-xs border font-label text-label-sm transition-colors ${
+                            active
+                              ? 'bg-primary text-on-primary border-primary font-semibold'
+                              : 'bg-surface-container-low text-on-surface-variant border-outline hover:border-primary hover:text-on-surface'
+                          }`}
+                        >
+                          {mode === 'auto' ? 'Auto PF' : 'Custom PF'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {constants.pressureFactorMode === 'custom' && (
+                  <label className="flex flex-col gap-xs">
+                    <span className="font-label text-label-sm text-on-surface-variant">
+                      Custom Global PF
+                    </span>
+                    <div className="flex items-center border border-tertiary/60 bg-tertiary-container/30 rounded-xs px-sm py-xs focus-within:border-tertiary">
+                      <input
+                        id="const-custom-pf"
+                        type="number"
+                        step="0.0001"
+                        min="0.01"
+                        value={constants.customPressureFactor ?? 2.0183}
+                        onChange={(e) =>
+                          updateConstant('customPressureFactor', e.target.value)
+                        }
+                        className="w-full border-0 p-0 bg-transparent font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
+                      />
+                    </div>
+                  </label>
+                )}
+              </div>
             </div>
           )}
         </div>

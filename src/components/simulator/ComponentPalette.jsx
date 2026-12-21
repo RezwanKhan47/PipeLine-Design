@@ -56,6 +56,12 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: `${s}" BV`,
     sublabel: `${s}" Full-Bore Ball Valve`,
   })),
+  fs: [2, 3, 4, 6, 8, 10].map((s) => ({
+    value: `${s}"`,
+    nominalSize: s,
+    label: `${s}" FS`,
+    sublabel: `${s}" Filter Separator`,
+  })),
   dgf: [2, 3, 4, 6, 8, 10].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
@@ -224,6 +230,21 @@ export const PALETTE_GROUPS = [
         ),
       },
       {
+        type: 'fs',
+        name: 'Filter Separator (FS)',
+        defaultLabel: '4" FS',
+        defaultSublabel: '4" Filter Separator',
+        defaultSize: '4"',
+        defaultZone: 'inlet',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <polygon points="12,3 20,11 12,19 4,11" fill="#F1F5F9" stroke="#475569" strokeWidth="1.5" />
+            <line x1="12" y1="4" x2="12" y2="18" stroke="#2563EB" strokeDasharray="2 2" strokeWidth="1.4" />
+            <line x1="12" y1="19" x2="12" y2="22" stroke="#475569" strokeWidth="1.5" />
+          </svg>
+        ),
+      },
+      {
         type: 'dgf',
         name: '5-Micron Dry Gas Filter',
         defaultLabel: '4" Filter',
@@ -365,6 +386,9 @@ export default function ComponentPalette() {
   const addNodeFromPalette = useCmsStore((s) => s.addNodeFromPalette);
   const sensingDrawMode = useCmsStore((s) => s.sensingDrawMode);
   const setSensingDrawMode = useCmsStore((s) => s.setSensingDrawMode);
+  const sensingLineFactor = useCmsStore(
+    (s) => s.calcResults?.regulatorSizing?.sensingLineFactor || 10
+  );
 
   const q = query.trim().toLowerCase();
 
@@ -457,7 +481,7 @@ export default function ComponentPalette() {
                         {item.icon}
                         <div className="flex flex-col min-w-0">
                           <span className="font-label text-label-md truncate">
-                            {item.name}
+                            {`${sensingLineFactor}D Sensing Line`}
                           </span>
                           <span className="font-body text-[11px] text-on-surface-variant truncate">
                             {sensingDrawMode ? 'Drawing — Click Pipe' : 'Tap pipe → SSV / Reg'}

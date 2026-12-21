@@ -64,6 +64,9 @@ export default function SimulationCanvas({ physics }) {
   const sim = useCmsStore((s) => s.sim);
   const syncPromptOpen = useCmsStore((s) => s.syncPromptOpen);
   const sensingDrawMode = useCmsStore((s) => s.sensingDrawMode);
+  const sensingLineFactor = useCmsStore(
+    (s) => s.calcResults?.regulatorSizing?.sensingLineFactor || 10
+  );
   const highlightedNodeIds = useCmsStore((s) => s.highlightedNodeIds);
   const highlightedEdgeIds = useCmsStore((s) => s.highlightedEdgeIds);
 
@@ -1314,7 +1317,7 @@ export default function SimulationCanvas({ physics }) {
             <button
               type="button"
               onClick={() => setSensingDrawMode(!sensingDrawMode)}
-              title="Draw 10D Sensing Line: tap any pipe, click bends, connect to SSV/Regulator (Shortcut: S)"
+              title={`Draw ${sensingLineFactor}D Sensing Line: tap any pipe, click bends, connect to SSV/Regulator (Shortcut: S)`}
               className={`inline-flex items-center gap-xs px-sm py-xs rounded-xs font-label text-label-sm transition-colors ${
                 sensingDrawMode
                   ? 'bg-tertiary-container text-on-tertiary-container border border-tertiary'
@@ -1322,7 +1325,7 @@ export default function SimulationCanvas({ physics }) {
               }`}
             >
               <span className="material-symbols-outlined text-body-md">timeline</span>
-              10D Sensing
+              {sensingLineFactor}D Sensing
             </button>
 
             <button
@@ -1368,13 +1371,13 @@ export default function SimulationCanvas({ physics }) {
           </div>
         </div>
 
-        {/* Active 10D Sensing Line Draw Guide Pill */}
+        {/* Active Sensing Line Draw Guide Pill */}
         {sensingDrawMode && (
           <div className="pointer-events-auto self-start bg-tertiary-container border border-tertiary text-on-tertiary-container rounded-sm px-md py-xs floating-bar-shadow flex items-center gap-md">
             <span className="material-symbols-outlined text-body-md">timeline</span>
             <span className="font-label text-label-sm">
               {!sensingDraft
-                ? '10D Sensing Mode: Click anywhere on a downstream pipe (or existing sensing line) to create a tap.'
+                ? `${sensingLineFactor}D Sensing Mode: Click anywhere on a downstream pipe (or existing sensing line) to create a tap.`
                 : 'Click empty canvas to add orthogonal bends, then click an amber SSV or Regulator sensing port to connect.'}
             </span>
             <button

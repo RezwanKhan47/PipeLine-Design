@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { SAMPLE_PRESETS } from '../catalogs/cmsCatalog';
-import { getBrandById, getModelById } from '../catalogs/regulatorCatalog';
-import { runFullCalculation } from '../engine/calcEngine';
-import { generateBom } from '../engine/bomGenerator';
-import { buildAutoLayoutGraph } from '../simulator/autoLayout';
-import { validateCircuit } from '../simulator/circuitValidator';
-import { solvePidPhysics } from '../simulator/flowSolver';
+import { SAMPLE_PRESETS } from '../catalogs/cmsCatalog.js';
+import { getBrandById, getModelById } from '../catalogs/regulatorCatalog.js';
+import { runFullCalculation } from '../engine/calcEngine.js';
+import { generateBom } from '../engine/bomGenerator.js';
+import { buildAutoLayoutGraph } from '../simulator/autoLayout.js';
+import { validateCircuit } from '../simulator/circuitValidator.js';
+import { solvePidPhysics } from '../simulator/flowSolver.js';
 
 const DEFAULT_PRESET = SAMPLE_PRESETS[0];
 const MAX_HISTORY = 40;
@@ -107,8 +107,15 @@ export const useCmsStore = create(
       setReqPressure: (value) =>
         set((state) => {
           const reqPressure = Math.max(0.5, Number(value) || 0);
-          const next = { ...state, reqPressure };
-          return { reqPressure, ...computeDerived(next) };
+          const constants = { ...state.constants };
+          if (!constants.isP2Custom) {
+            constants.regulatorP2Psig = reqPressure;
+          }
+          if (!constants.isMeterLinePCustom) {
+            constants.meterLinePressurePsig = reqPressure;
+          }
+          const next = { ...state, reqPressure, constants };
+          return { reqPressure, constants, ...computeDerived(next) };
         }),
 
       addMeterRun: () =>
@@ -118,6 +125,8 @@ export const useCmsStore = create(
             id: `run-${Date.now()}-${idx}`,
             label: `Run ${idx}`,
             flow: 100,
+            customLinePressurePsig: null,
+            customPressureFactor: null,
           };
           const meterRuns = [...state.meterRuns, newRun];
           const next = { ...state, meterRuns };
@@ -143,10 +152,87 @@ export const useCmsStore = create(
 
       updateConstant: (key, value) =>
         set((state) => {
-          const constants = { ...state.constants, [key]: Number(value) };
-          const next = { ...state, constants };
-          return { constants, ...computeDerived(next) };
+          const nextConstants = { ...state.constants };
+
+          if (key === 'minOperatingPressurePsig' || key === 'minOperatingPressure') {
+            const num = Number(value);
+            nextConstants.minOperatingPressurePsig = num;
+            nextConstants.minOperatingPressure = num;
+            if (!nextConstants.isP1Custom) {
+              nextConstants.regulatorP1Psig = num;
+            }
+          } else if (key === 'regulatorP1Psig') {
+            nextConstants.regulatorP1Psig = Number(value);
+            nextConstants.isP1Custom = true;
+          } else if (key === 'regulatorP2Psig') {
+            nextConstants.regulatorP2Psig = Number(value);
+            nextConstants.isP2Custom = true;
+          } else if (key === 'isP1Custom') {
+            nextConstants.isP1Custom = Boolean(value);
+            if (!nextConstants.isP1Custom) {
+              nextConstants.regulatorP1Psig =
+                nextConstants.minOperatingPressurePsig ?? nextConstants.minOperatingPressure ?? 40;
+            }
+          } else if (key === 'isP2Custom') {
+            nextConstants.isP2Custom = Boolean(value);
+            if (!nextConstants.isP2Custom) {
+              nextConstants.regulatorP2Psig = state.reqPressure;
+            }
+          } else if (key === 'sensingLineFactor') {
+            const parsed = Number(value);
+            nextConstants.sensingLineFactor = [4, 5, 7, 10].includes(parsed)
+              ? parsed
+              : 10;
+          } else if (key === 'meterLinePressurePsig') {
+            nextConstants.meterLinePressurePsig = Number(value);
+            nextConstants.isMeterLinePCustom = true;
+          } else if (key === 'isMeterLinePCustom') {
+            nextConstants.isMeterLinePCustom = Boolean(value);
+            if (!nextConstants.isMeterLinePCustom) {
+              nextConstants.meterLinePressurePsig = state.reqPressure;
+            }
+          } else if (key === 'pressureFactorMode') {
+            nextConstants.pressureFactorMode = value === 'custom' ? 'custom' : 'auto';
+          } else if (key === 'customPressureFactor') {
+            nextConstants.customPressureFactor = Number(value);
+          } else {
+            nextConstants[key] = Number(value);
+          }
+
+          const next = { ...state, constants: nextConstants };
+          const derived = computeDerived(next);
+
+          // Dynamically refresh auto-labeled sensing wire badges on the canvas
+          let nextSim = state.sim;
+          if (key === 'sensingLineFactor') {
+            const factor = derived.calcResults.regulatorSizing.sensingLineFactor;
+            const inches = derived.calcResults.regulatorSizing.sensingLineInches;
+            const autoLabelRe = /^\d+D Sensing \(\d+"\)$/;
+            nextSim = {
+              ...state.sim,
+              edges: state.sim.edges.map((e) => {
+                if (
+                  (e.wireType === 'sensing' || e.kind === 'sensing') &&
+                  typeof e.label === 'string' &&
+                  autoLabelRe.test(e.label)
+                ) {
+                  return { ...e, label: `${factor}D Sensing (${inches}")` };
+                }
+                return e;
+              }),
+            };
+          }
+
+          return {
+            constants: nextConstants,
+            ...derived,
+            sim: nextSim,
+          };
         }),
+
+      resetP1ToAuto: () => get().updateConstant('isP1Custom', false),
+      resetP2ToAuto: () => get().updateConstant('isP2Custom', false),
+      resetMeterLinePToAuto: () => get().updateConstant('isMeterLinePCustom', false),
 
       setRegulatorBrand: (brandId) =>
         set((state) => {
@@ -194,8 +280,26 @@ export const useCmsStore = create(
             projectTitle: preset.projectTitle,
             sourcePressure: preset.sourcePressure,
             reqPressure: preset.reqPressure,
-            meterRuns: preset.meterRuns.map((r) => ({ ...r })),
-            constants: { ...preset.constants },
+            meterRuns: preset.meterRuns.map((r) => ({
+              ...r,
+              customLinePressurePsig: null,
+              customPressureFactor: null,
+            })),
+            constants: {
+              ...preset.constants,
+              minOperatingPressurePsig:
+                preset.constants.minOperatingPressurePsig ?? preset.constants.minOperatingPressure,
+              regulatorP1Psig:
+                preset.constants.minOperatingPressurePsig ?? preset.constants.minOperatingPressure,
+              isP1Custom: false,
+              regulatorP2Psig: preset.reqPressure,
+              isP2Custom: false,
+              sensingLineFactor: 10,
+              meterLinePressurePsig: preset.reqPressure,
+              isMeterLinePCustom: false,
+              pressureFactorMode: 'auto',
+              customPressureFactor: Number(((preset.reqPressure + 14.73) / 14.73).toFixed(4)),
+            },
           };
           const derived = computeDerived(base, []);
           const graph = buildAutoLayoutGraph(
@@ -907,15 +1011,17 @@ export const useCmsStore = create(
                     : srcNode?.nominalSize
                   : srcNode?.nominalSize) || 4;
 
+          const sensingFactor =
+            state.calcResults?.regulatorSizing?.sensingLineFactor || 10;
           const sensingInches =
             state.calcResults?.regulatorSizing?.sensingLineInches || 60;
           const defaultSensingLabel =
             label ||
             (dstNode?.type === 'ssv'
-              ? `10D Sensing (${sensingInches}")`
+              ? `${sensingFactor}D Sensing (${sensingInches}")`
               : dstNode?.type === 'reg'
               ? 'Regulator Impulse'
-              : `10D Sensing (${sensingInches}")`);
+              : `${sensingFactor}D Sensing (${sensingInches}")`);
 
           const id = `${wireType === 'sensing' ? 's' : 'w'}-${Date.now()
             .toString()
@@ -1077,6 +1183,59 @@ export const useCmsStore = create(
     {
       name: 'cms-auto-designer-v3',
       version: 3,
+      merge: (persistedState, currentState) => {
+        if (!persistedState || typeof persistedState !== 'object') return currentState;
+        const pConst = persistedState.constants || {};
+        const minOp =
+          pConst.minOperatingPressurePsig ??
+          pConst.minOperatingPressure ??
+          currentState.constants.minOperatingPressurePsig;
+        const reqP = persistedState.reqPressure ?? currentState.reqPressure;
+        const mergedConstants = {
+          ...currentState.constants,
+          ...pConst,
+          minOperatingPressure: minOp,
+          minOperatingPressurePsig: minOp,
+          regulatorP1Psig: pConst.isP1Custom
+            ? pConst.regulatorP1Psig ?? minOp
+            : minOp,
+          isP1Custom: Boolean(pConst.isP1Custom),
+          regulatorP2Psig: pConst.isP2Custom
+            ? pConst.regulatorP2Psig ?? reqP
+            : reqP,
+          isP2Custom: Boolean(pConst.isP2Custom),
+          sensingLineFactor: [4, 5, 7, 10].includes(Number(pConst.sensingLineFactor))
+            ? Number(pConst.sensingLineFactor)
+            : 10,
+          meterLinePressurePsig: pConst.isMeterLinePCustom
+            ? pConst.meterLinePressurePsig ?? reqP
+            : reqP,
+          isMeterLinePCustom: Boolean(pConst.isMeterLinePCustom),
+          pressureFactorMode: pConst.pressureFactorMode === 'custom' ? 'custom' : 'auto',
+          customPressureFactor:
+            Number(pConst.customPressureFactor) > 0
+              ? Number(pConst.customPressureFactor)
+              : Number(((reqP + 14.73) / 14.73).toFixed(4)),
+        };
+        const mergedRuns = Array.isArray(persistedState.meterRuns)
+          ? persistedState.meterRuns.map((r) => ({
+              customLinePressurePsig: null,
+              customPressureFactor: null,
+              ...r,
+            }))
+          : currentState.meterRuns;
+        const mergedState = {
+          ...currentState,
+          ...persistedState,
+          meterRuns: mergedRuns,
+          constants: mergedConstants,
+        };
+        const derived = computeDerived(mergedState, mergedState.sim?.nodes || []);
+        return {
+          ...mergedState,
+          calcResults: derived.calcResults,
+        };
+      },
       partialize: (state) => ({
         activeTab: state.activeTab,
         theme: state.theme,

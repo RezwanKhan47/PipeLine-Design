@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { resolveEdgePolyline } from './portUtils.js';
+export { exportOfficialCadPdf, buildOfficialPdfHtml } from './officialPdfExporter.js';
 
 function sanitizeFilename(name) {
   return (name || 'cms-design')
@@ -68,7 +69,9 @@ export function exportToExcel(projectTitle, inputs, calcResults, bom) {
     ['GIVEN DATA & CONSTANTS'],
     ['Source Pressure (Outlet of DRS)', `${inputs.sourcePressure} psig`],
     ['Required Outlet Pressure', `${inputs.reqPressure} psig`],
-    ['Min Operating Inlet Pressure', `${inputs.constants.minOperatingPressure} psig`],
+    ['Min Operating Press. (Inlet Pipe)', `${calcResults.pipeSizing.minOperatingPressurePsig} psig`],
+    ['Regulator Inlet Pressure (P1)', `${calcResults.regulatorSizing.p1Psig} psig`],
+    ['Regulator Outlet Pressure (P2)', `${calcResults.regulatorSizing.p2Psig} psig`],
     ['Limiting Gas Velocity', `${inputs.constants.limitingVelocity} ft/sec`],
     ['Safety Margin Factor', `${inputs.constants.safetyMargin}x`],
     ['Natural Gas Specific Gravity', inputs.constants.specificGravity],
@@ -95,8 +98,8 @@ export function exportToExcel(projectTitle, inputs, calcResults, bom) {
     ['REGULATOR SIZING (Cg & SENSING LINE)'],
     ['Brand', calcResults.regulatorSizing.selectedRegulator.brandName],
     ['Series / Model', calcResults.regulatorSizing.selectedRegulator.series],
-    ['Inlet Pressure P1', `${calcResults.regulatorSizing.p1Psia} psia`],
-    ['Outlet Pressure P2', `${calcResults.regulatorSizing.p2Psia} psia`],
+    ['Inlet Pressure P1', `${calcResults.regulatorSizing.p1Psig} psig (${calcResults.regulatorSizing.p1Psia} psia)`],
+    ['Outlet Pressure P2', `${calcResults.regulatorSizing.p2Psig} psig (${calcResults.regulatorSizing.p2Psia} psia)`],
     ['Pressure Drop Ratio (P1-P2)/P1', calcResults.regulatorSizing.dropRatio],
     ['Flow Regime', calcResults.regulatorSizing.flowRegime],
     ['Required Cg', calcResults.regulatorSizing.requiredCg],
@@ -111,12 +114,17 @@ export function exportToExcel(projectTitle, inputs, calcResults, bom) {
   // Sheet 3: Meter Runs
   const meterRows = [
     ['METER RUN SIZING'],
+    ['Meter Base Pressure (psia)', calcResults.meterSizing.basePsia ?? 14.73],
+    ['Global Meter Line Pressure (psig)', calcResults.meterSizing.meterLinePressurePsig],
+    ['Global PF Mode', calcResults.meterSizing.pressureFactorMode],
+    [],
     [
       'Run #',
       'Run Name',
       'Std Flow (m³/hr)',
       'Line Press. (psia)',
       'Pressure Factor',
+      'PF Source',
       'Equiv. Line Flow (m³/hr)',
       'Rec. Capacity (m³/hr)',
       'Selected Meter',
@@ -129,6 +137,7 @@ export function exportToExcel(projectTitle, inputs, calcResults, bom) {
       r.stdFlowM3Hr,
       r.linePressurePsia,
       r.pressureFactor,
+      r.pfSource,
       r.equivalentLineFlow,
       r.recommendedCapacity,
       r.selectedMeter.displayLabel,
@@ -143,6 +152,7 @@ export function exportToExcel(projectTitle, inputs, calcResults, bom) {
     { wch: 16 },
     { wch: 16 },
     { wch: 15 },
+    { wch: 14 },
     { wch: 22 },
     { wch: 20 },
     { wch: 24 },
@@ -268,7 +278,7 @@ export function exportToPdfReport(projectTitle, inputs, calcResults, bom) {
 
     <h2>2. Regulator Sizing (${calcResults.regulatorSizing.selectedRegulator.brandName})</h2>
     <table>
-      <thead><tr><th>Series / Model</th><th>P1 / P2 (psia)</th><th>Drop Ratio</th><th>Regime</th><th>Required Cg</th><th>10D Sensing Line</th></tr></thead>
+      <thead><tr><th>Series / Model</th><th>P1 / P2 (psia)</th><th>Drop Ratio</th><th>Regime</th><th>Required Cg</th><th>${calcResults.regulatorSizing.sensingLineFactor || 10}D Sensing Line</th></tr></thead>
       <tbody>
         <tr>
           <td>${calcResults.regulatorSizing.selectedRegulator.displayName} — ${calcResults.regulatorSizing.selectedRegulator.series}</td>
@@ -379,6 +389,7 @@ export function exportToDrawio(nodes, edges, projectTitle) {
     bv: 'shape=collate;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#2563EB;',
     ssv: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF2F2;strokeColor=#DC2626;fontStyle=1;',
     reg: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
+    fs: 'shape=mxgraph.fluid_power.x12190;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#475569;',
     dgf: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#475569;',
     tm: 'ellipse;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
     pg: 'ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0F172A;',

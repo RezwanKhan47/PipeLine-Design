@@ -20,6 +20,7 @@ export default function PidWireSvg({
   nodeMap,
   edgeMap,
   edgeFlow,
+  renderMode = 'interactive',
   simMode = 'edit',
   ssvTripped = false,
   selected = false,
@@ -38,11 +39,98 @@ export default function PidWireSvg({
 
   const { srcPort, dstPort, points } = resolved;
   const isSensing = edge.wireType === 'sensing' || edge.kind === 'sensing';
+  const d = pointsToSvgPath(points);
+
+  // Pure Monochrome Engineering CAD Print Mode (renderMode = "cad-print")
+  if (renderMode === 'cad-print') {
+    if (!isSensing) {
+      return (
+        <g data-render-mode="cad-print" data-cad-wire={edge.id}>
+          <path
+            d={d}
+            fill="none"
+            stroke="#000000"
+            strokeWidth="1.25"
+            strokeLinejoin="miter"
+            strokeLinecap="square"
+          />
+        </g>
+      );
+    }
+
+    const riserValves = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      const isVert = Math.abs(b.x - a.x) < 1.5 && Math.abs(b.y - a.y) >= 16;
+      if (isVert && (i === 0 || i === points.length - 2)) {
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
+        riserValves.push({ key: `${edge.id}-sv-${i}`, x: mx, y: my });
+      }
+    }
+
+    const cadLabelText = edge.label || '';
+    const showCadLabel = edge.showLabel !== false && cadLabelText.trim().length > 0;
+    const cadLabelPt = showCadLabel
+      ? pointAtNormalizedT(points, edge.labelT ?? 0.5)
+      : null;
+
+    return (
+      <g data-render-mode="cad-print" data-cad-wire={edge.id}>
+        <path
+          d={d}
+          fill="none"
+          stroke="#000000"
+          strokeWidth="0.9"
+          strokeLinejoin="miter"
+          strokeLinecap="square"
+        />
+        {edge.sourceTap?.edgeId && (
+          <circle
+            cx={points[0].x.toFixed(1)}
+            cy={points[0].y.toFixed(1)}
+            r="1.8"
+            fill="#000000"
+          />
+        )}
+        {riserValves.map((v) => (
+          <g key={v.key} className="cad-sensing-valve">
+            <polygon
+              points={`${(v.x - 3.2).toFixed(1)},${(v.y - 3.6).toFixed(1)} ${(v.x + 3.2).toFixed(1)},${(v.y - 3.6).toFixed(1)} ${v.x.toFixed(1)},${v.y.toFixed(1)}`}
+              fill="#FFFFFF"
+              stroke="#000000"
+              strokeWidth="0.85"
+            />
+            <polygon
+              points={`${(v.x - 3.2).toFixed(1)},${(v.y + 3.6).toFixed(1)} ${(v.x + 3.2).toFixed(1)},${(v.y + 3.6).toFixed(1)} ${v.x.toFixed(1)},${v.y.toFixed(1)}`}
+              fill="#FFFFFF"
+              stroke="#000000"
+              strokeWidth="0.85"
+            />
+          </g>
+        ))}
+        {showCadLabel && cadLabelPt && (
+          <text
+            x={cadLabelPt.x.toFixed(1)}
+            y={(cadLabelPt.y - 4).toFixed(1)}
+            textAnchor="middle"
+            fontFamily="Arial, Helvetica, sans-serif"
+            fontSize="8"
+            fontWeight="500"
+            fill="#000000"
+          >
+            {cadLabelText}
+          </text>
+        )}
+      </g>
+    );
+  }
+
   const isEditMode = simMode === 'edit';
   const isRunning = simMode === 'running';
   const ef = edgeFlow || { active: false, color: '#94A3B8' };
 
-  const d = pointsToSvgPath(points);
   const pipeSize = Number(edge.pipeSizeInch || edge.nominalSize) || 4;
   const baseW = isSensing
     ? 2

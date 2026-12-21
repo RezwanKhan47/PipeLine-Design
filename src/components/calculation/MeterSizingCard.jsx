@@ -1,11 +1,61 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 import { METER_FAMILY_LABELS } from '../../catalogs/meterCatalog';
 
+function getPfBadge(source) {
+  if (source === 'run-custom') {
+    return {
+      text: 'Run Override',
+      cls: 'bg-tertiary-container text-on-tertiary-container border-tertiary/40',
+    };
+  }
+  if (source === 'global-custom') {
+    return {
+      text: 'Global Custom',
+      cls: 'bg-primary-container text-on-primary-container border-primary/30',
+    };
+  }
+  return {
+    text: 'Auto',
+    cls: 'bg-surface-container text-on-surface-variant border-outline',
+  };
+}
+
+function getLinePBadge(source) {
+  if (source === 'run-custom') {
+    return {
+      text: 'Run',
+      cls: 'bg-tertiary-container text-on-tertiary-container border-tertiary/40',
+    };
+  }
+  if (source === 'global-custom') {
+    return {
+      text: 'Custom',
+      cls: 'bg-primary-container text-on-primary-container border-primary/30',
+    };
+  }
+  return {
+    text: 'Auto',
+    cls: 'bg-surface-container text-on-surface-variant border-outline',
+  };
+}
+
 export default function MeterSizingCard() {
   const meterFamily = useCmsStore((s) => s.meterFamily);
+  const meterRuns = useCmsStore((s) => s.meterRuns);
+  const constants = useCmsStore((s) => s.constants);
+  const reqPressure = useCmsStore((s) => s.reqPressure);
   const setMeterFamily = useCmsStore((s) => s.setMeterFamily);
+  const updateConstant = useCmsStore((s) => s.updateConstant);
+  const resetMeterLinePToAuto = useCmsStore((s) => s.resetMeterLinePToAuto);
+  const updateMeterRun = useCmsStore((s) => s.updateMeterRun);
   const { meterSizing } = useCmsStore((s) => s.calcResults);
+
+  const [expandedRunIds, setExpandedRunIds] = useState({});
+
+  const toggleRunOverride = (runId) => {
+    setExpandedRunIds((prev) => ({ ...prev, [runId]: !prev[runId] }));
+  };
 
   return (
     <article className="bg-surface border border-outline rounded overflow-hidden">
@@ -39,73 +89,289 @@ export default function MeterSizingCard() {
         </div>
       </header>
 
-      <div className="p-lg grid grid-cols-1 md:grid-cols-2 gap-lg">
-        {meterSizing.runs.map((run) => (
-          <div
-            key={run.id}
-            className="border border-outline rounded p-lg flex flex-col gap-md bg-surface"
-          >
-            <div className="flex items-center justify-between border-b border-outline pb-sm">
-              <h3 className="font-headline text-headline-md text-on-surface">
-                Run {run.index} — {run.label}
-              </h3>
-              <span className="font-mono text-mono-md text-primary bg-primary-container px-sm py-xs rounded-xs tabular-nums">
-                {run.stdFlowM3Hr.toLocaleString()} m³/hr
+      <div className="p-lg flex flex-col gap-lg">
+        {/* Global Metering Pressure & Pressure Factor Control Strip */}
+        <div className="border border-outline rounded-sm p-md bg-surface-container-low grid grid-cols-1 md:grid-cols-2 gap-md items-center">
+          <div className="flex flex-col gap-xs">
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                Meter Line Press.
               </span>
+              {constants.isMeterLinePCustom ? (
+                <div className="inline-flex items-center gap-xs">
+                  <span className="px-1.5 py-0.5 rounded-xs bg-tertiary-container text-on-tertiary-container font-mono text-[10px] font-semibold">
+                    Custom
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetMeterLinePToAuto}
+                    title="Re-link to Required Pressure"
+                    className="px-1.5 py-0.5 rounded-xs bg-surface hover:bg-primary-container text-primary border border-outline font-label text-[10px] font-semibold transition-colors"
+                  >
+                    Auto
+                  </button>
+                </div>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold">
+                  Auto
+                </span>
+              )}
             </div>
-
-            <dl className="grid grid-cols-2 gap-sm">
-              <div className="flex flex-col">
-                <dt className="font-body text-body-sm text-on-surface-variant">
-                  Line Pressure
-                </dt>
-                <dd className="font-mono text-mono-md text-on-surface tabular-nums">
-                  {run.linePressurePsia.toFixed(2)} psia
-                </dd>
-              </div>
-              <div className="flex flex-col">
-                <dt className="font-body text-body-sm text-on-surface-variant">
-                  Pressure Factor
-                </dt>
-                <dd className="font-mono text-mono-md text-on-surface tabular-nums">
-                  {run.pressureFactor.toFixed(3)}
-                </dd>
-              </div>
-              <div className="flex flex-col">
-                <dt className="font-body text-body-sm text-on-surface-variant">
-                  Equivalent Line Flow
-                </dt>
-                <dd className="font-mono text-mono-md text-on-surface tabular-nums">
-                  {run.equivalentLineFlow.toFixed(2)} m³/hr
-                </dd>
-              </div>
-              <div className="flex flex-col">
-                <dt className="font-body text-body-sm text-on-surface-variant">
-                  {run.loadFactorPct}% Rec. Capacity
-                </dt>
-                <dd className="font-mono text-mono-md text-on-surface tabular-nums">
-                  {run.recommendedCapacity.toFixed(2)} m³/hr
-                </dd>
-              </div>
-            </dl>
-
-            <div className="bg-secondary-container border border-outline rounded-xs p-sm flex items-center justify-between gap-sm">
-              <span className="font-label text-label-md text-on-secondary-container">
-                Selected Meter
+            <div className="flex items-center bg-surface border border-outline rounded-xs px-sm py-xs focus-within:border-primary gap-xs">
+              <input
+                type="number"
+                step="any"
+                value={constants.meterLinePressurePsig ?? reqPressure}
+                onChange={(e) =>
+                  updateConstant('meterLinePressurePsig', e.target.value)
+                }
+                className="w-20 border-0 p-0 bg-transparent font-mono text-mono-md text-on-surface focus:ring-0 tabular-nums"
+              />
+              <span className="font-mono text-mono-sm text-on-surface-variant">
+                psig
               </span>
-              <span className="font-mono text-mono-md text-on-secondary-container tabular-nums">
-                {run.selectedMeter.displayLabel}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between text-body-sm text-on-surface-variant pt-xs border-t border-outline">
-              <span>Straight Pipe Lengths:</span>
-              <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-                {run.straightPipeSummary}
+              <span className="ml-auto font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                ({meterSizing.linePressurePsia.toFixed(2)} psia)
               </span>
             </div>
           </div>
-        ))}
+
+          <div className="flex flex-col gap-xs">
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                Global PF Mode
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Global PF Mode"
+                className="inline-flex items-center gap-0.5 bg-surface border border-outline rounded-xs p-0.5"
+              >
+                {['auto', 'custom'].map((mode) => {
+                  const active = (constants.pressureFactorMode || 'auto') === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updateConstant('pressureFactorMode', mode)}
+                      className={`px-1.5 py-0.5 rounded-[2px] font-label text-[10px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-primary text-on-primary'
+                          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                      }`}
+                    >
+                      {mode === 'auto' ? 'Auto' : 'Custom'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {constants.pressureFactorMode === 'custom' ? (
+              <div className="flex items-center bg-surface border border-tertiary/60 rounded-xs px-sm py-xs focus-within:border-tertiary gap-xs">
+                <input
+                  type="number"
+                  step="0.0001"
+                  min="0.01"
+                  value={constants.customPressureFactor ?? 2.0183}
+                  onChange={(e) =>
+                    updateConstant('customPressureFactor', e.target.value)
+                  }
+                  className="w-full border-0 p-0 bg-transparent font-mono text-mono-md text-on-tertiary-container focus:ring-0 tabular-nums"
+                />
+                <span className="font-mono text-[10px] text-on-tertiary-container shrink-0">
+                  override
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between bg-surface border border-outline rounded-xs px-sm py-xs">
+                <span className="font-mono text-mono-md text-on-surface tabular-nums">
+                  {meterSizing.pressureFactor.toFixed(4)}
+                </span>
+                <span className="font-mono text-[10px] text-on-surface-variant">
+                  (P + Pb) / Pb
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Per-Run Meter Sizing Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
+          {meterSizing.runs.map((run) => {
+            const rawRun = meterRuns.find((r) => r.id === run.id) || {};
+            const hasRunOverride =
+              rawRun.customLinePressurePsig != null ||
+              rawRun.customPressureFactor != null;
+            const isExpanded = Boolean(expandedRunIds[run.id] || hasRunOverride);
+            const pfBadge = getPfBadge(run.pfSource);
+            const lpBadge = getLinePBadge(run.linePSource);
+
+            return (
+              <div
+                key={run.id}
+                className="border border-outline rounded p-lg flex flex-col gap-md bg-surface"
+              >
+                <div className="flex items-center justify-between border-b border-outline pb-sm">
+                  <h3 className="font-headline text-headline-md text-on-surface">
+                    Run {run.index} — {run.label}
+                  </h3>
+                  <span className="font-mono text-mono-md text-primary bg-primary-container px-sm py-xs rounded-xs tabular-nums">
+                    {run.stdFlowM3Hr.toLocaleString()} m³/hr
+                  </span>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-sm">
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="font-body text-body-sm text-on-surface-variant flex items-center gap-xs">
+                      <span>Line Pressure</span>
+                      <span
+                        className={`px-1 py-0 rounded-[2px] border font-mono text-[9px] font-semibold ${lpBadge.cls}`}
+                      >
+                        {lpBadge.text}
+                      </span>
+                    </dt>
+                    <dd className="font-mono text-mono-md text-on-surface tabular-nums">
+                      {run.linePressurePsia.toFixed(2)} psia
+                    </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="font-body text-body-sm text-on-surface-variant flex items-center gap-xs">
+                      <span>Pressure Factor</span>
+                      <span
+                        className={`px-1 py-0 rounded-[2px] border font-mono text-[9px] font-semibold ${pfBadge.cls}`}
+                      >
+                        {pfBadge.text}
+                      </span>
+                    </dt>
+                    <dd className="font-mono text-mono-md text-on-surface tabular-nums">
+                      {run.pressureFactor.toFixed(4)}
+                    </dd>
+                  </div>
+                  <div className="flex flex-col">
+                    <dt className="font-body text-body-sm text-on-surface-variant">
+                      Equivalent Line Flow
+                    </dt>
+                    <dd className="font-mono text-mono-md text-on-surface tabular-nums">
+                      {run.equivalentLineFlow.toFixed(2)} m³/hr
+                    </dd>
+                  </div>
+                  <div className="flex flex-col">
+                    <dt className="font-body text-body-sm text-on-surface-variant">
+                      {run.loadFactorPct}% Rec. Capacity
+                    </dt>
+                    <dd className="font-mono text-mono-md text-on-surface tabular-nums">
+                      {run.recommendedCapacity.toFixed(2)} m³/hr
+                    </dd>
+                  </div>
+                </dl>
+
+                {/* Optional Per-Run Pressure / PF Override */}
+                <div className="bg-surface-container-low border border-outline rounded-xs px-sm py-xs flex flex-col gap-xs">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => toggleRunOverride(run.id)}
+                      className="inline-flex items-center gap-xs font-label text-[11px] text-on-surface-variant hover:text-primary transition-colors"
+                    >
+                      <span
+                        className="material-symbols-outlined text-body-md transition-transform"
+                        style={{
+                          transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                        }}
+                      >
+                        expand_more
+                      </span>
+                      <span>Per-Run P / PF Override</span>
+                    </button>
+
+                    {hasRunOverride && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateMeterRun(run.id, {
+                            customLinePressurePsig: null,
+                            customPressureFactor: null,
+                          })
+                        }
+                        className="font-label text-[10px] font-semibold text-primary hover:underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  {isExpanded && (
+                    <div className="grid grid-cols-2 gap-sm pt-xs border-t border-outline">
+                      <label className="flex flex-col gap-0.5">
+                        <span className="font-label text-[10px] text-on-surface-variant">
+                          Line Press. (psig)
+                        </span>
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder={`${meterSizing.meterLinePressurePsig}`}
+                          value={
+                            rawRun.customLinePressurePsig != null
+                              ? rawRun.customLinePressurePsig
+                              : ''
+                          }
+                          onChange={(e) =>
+                            updateMeterRun(run.id, {
+                              customLinePressurePsig:
+                                e.target.value === '' ? null : Number(e.target.value),
+                            })
+                          }
+                          className="w-full bg-surface border border-outline rounded-xs px-xs py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0 tabular-nums"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-0.5">
+                        <span className="font-label text-[10px] text-on-surface-variant">
+                          Custom PF
+                        </span>
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min="0.01"
+                          placeholder={run.pressureFactor.toFixed(4)}
+                          value={
+                            rawRun.customPressureFactor != null
+                              ? rawRun.customPressureFactor
+                              : ''
+                          }
+                          onChange={(e) =>
+                            updateMeterRun(run.id, {
+                              customPressureFactor:
+                                e.target.value === '' ? null : Number(e.target.value),
+                            })
+                          }
+                          className="w-full bg-surface border border-outline rounded-xs px-xs py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0 tabular-nums"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-secondary-container border border-outline rounded-xs p-sm flex items-center justify-between gap-sm">
+                  <span className="font-label text-label-md text-on-secondary-container">
+                    Selected Meter
+                  </span>
+                  <span className="font-mono text-mono-md text-on-secondary-container tabular-nums">
+                    {run.selectedMeter.displayLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-body-sm text-on-surface-variant pt-xs border-t border-outline">
+                  <span>Straight Pipe Lengths:</span>
+                  <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                    {run.straightPipeSummary}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </article>
   );
