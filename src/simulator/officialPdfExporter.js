@@ -83,9 +83,10 @@ export function buildOfficialPdfHtml({
   const cleanTitle = (projectTitle || 'Natural Gas CMS').trim();
   const titleUpper = cleanTitle.toUpperCase();
   const sensingLineFactor = calcResults?.regulatorSizing?.sensingLineFactor || 10;
+  const sensingLineInches = calcResults?.regulatorSizing?.sensingLineInches || 60;
 
   // Strictly canvas-driven BOM (never uses unplaced or hardcoded items)
-  const canvasBom = aggregateCanvasBom(nodes, edges, sensingLineFactor);
+  const canvasBom = aggregateCanvasBom(nodes, edges, sensingLineFactor, sensingLineInches);
   const groupedBom = buildGroupedBomEntries(canvasBom.items);
 
   // Split grouped BOM evenly across Left and Right columns

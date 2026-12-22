@@ -49,18 +49,39 @@ const initialBase = {
 
 const initialDerived = computeDerived(initialBase, []);
 
+const defaultPdfMetadata = {
+  stationTypeTitle: 'CUSTOMER METERING STATION',
+  customerName: '',
+  customerAddress: '',
+  area: 'CMS / DRS',
+  drawingNo: '',
+  revDate: '',
+  scale: 'Not to be Scaled',
+  designedBy: '',
+  checkedBy: '',
+  approvedBy: '',
+  paperSize: 'A4', // 'A4' | 'A3'
+  pressureUnit: 'both', // 'barg' | 'psig' | 'both'
+  capacityUnit: 'both', // 'm3hr' | 'mmscfd' | 'both'
+  showCompanyLogo: true,
+};
+
 export const useCmsStore = create(
   persist(
     (set, get) => ({
       activeTab: 'calculation',
       theme: 'light',
       ...initialBase,
+      pdfMetadata: { ...defaultPdfMetadata },
       calcResults: initialDerived.calcResults,
       bom: [],
 
       // Transient UI state (not persisted)
       syncPromptOpen: false,
+      pdfModalOpen: false,
       sensingDrawMode: false,
+      defaultSensingSize: '1/2"',
+      defaultSensingOlet: 'TOL',
       highlightedNodeIds: [],
       highlightedEdgeIds: [],
       history: { past: [], future: [] },
@@ -96,6 +117,23 @@ export const useCmsStore = create(
       setActiveTab: (tab) => set({ activeTab: tab }),
 
       setProjectTitle: (projectTitle) => set({ projectTitle }),
+
+      openPdfModal: () => set({ pdfModalOpen: true }),
+      closePdfModal: () => set({ pdfModalOpen: false }),
+      updatePdfMetadata: (patch) =>
+        set((state) => ({
+          pdfMetadata: {
+            ...defaultPdfMetadata,
+            ...(state.pdfMetadata || {}),
+            ...patch,
+          },
+        })),
+
+      setDefaultSensingConfig: (patch) =>
+        set((state) => ({
+          defaultSensingSize: patch.sensingSize ?? state.defaultSensingSize,
+          defaultSensingOlet: patch.oletType ?? state.defaultSensingOlet,
+        })),
 
       setSourcePressure: (value) =>
         set((state) => {
@@ -851,6 +889,8 @@ export const useCmsStore = create(
 
           const isPurge = paletteItem.type === 'purging_point';
           const isOfftake = paletteItem.type === 'offtake_point';
+          const isPg = paletteItem.type === 'pg';
+          const isFlangeable = ['bv', 'fs', 'dgf', 'tm', 'meter'].includes(paletteItem.type);
 
           const newNode = {
             id,
@@ -864,6 +904,10 @@ export const useCmsStore = create(
             sizeOption: sizeSpec?.value || `${nominalSize}"`,
             ansiClass: '150#',
             zone: paletteItem.defaultZone || 'regulated',
+            withFlange: isFlangeable ? true : undefined,
+            pgSize: isPg ? sizeSpec?.pgSize || '1/2"' : undefined,
+            oletType: isPg || isPurge ? 'TOL' : undefined,
+            hostPipeDia: isPg ? null : undefined,
             isOpen:
               paletteItem.type === 'bv'
                 ? true
@@ -1047,6 +1091,11 @@ export const useCmsStore = create(
             zone: wireType === 'sensing' ? 'sensing' : srcNode?.zone || 'regulated',
             nominalSize: pipeSize,
             pipeSizeInch: pipeSize,
+            sensingSize:
+              wireType === 'sensing' ? state.defaultSensingSize || '1/2"' : undefined,
+            oletType:
+              wireType === 'sensing' ? state.defaultSensingOlet || 'TOL' : undefined,
+            hostPipeDia: wireType === 'sensing' ? null : undefined,
             waypoints: Array.isArray(waypoints) ? waypoints : [],
             label: wireType === 'sensing' ? defaultSensingLabel : label || '',
             showLabel: wireType === 'sensing' ? showLabel !== false : false,
@@ -1227,6 +1276,10 @@ export const useCmsStore = create(
         const mergedState = {
           ...currentState,
           ...persistedState,
+          pdfMetadata: {
+            ...defaultPdfMetadata,
+            ...(persistedState.pdfMetadata || {}),
+          },
           meterRuns: mergedRuns,
           constants: mergedConstants,
         };
@@ -1240,6 +1293,7 @@ export const useCmsStore = create(
         activeTab: state.activeTab,
         theme: state.theme,
         projectTitle: state.projectTitle,
+        pdfMetadata: state.pdfMetadata,
         sourcePressure: state.sourcePressure,
         reqPressure: state.reqPressure,
         meterRuns: state.meterRuns,

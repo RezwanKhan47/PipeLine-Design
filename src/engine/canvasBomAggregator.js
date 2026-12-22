@@ -1,186 +1,456 @@
+import { resolveEdgePolyline } from '../simulator/portUtils.js';
+
 /**
- * Strictly Canvas-Driven Live Materials List (BOM) Aggregator
- * Derives procurement quantities EXCLUSIVELY from the physical components
- * and sensing lines currently placed on the P&ID Simulator canvas.
+ * Strictly Canvas-Driven Smart Bill of Materials (BOM) Aggregator
+ *
+ * Derives procurement quantities EXCLUSIVELY from the physical components,
+ * wired process pipes, elbows, and sensing lines currently placed on the
+ * P&ID Simulator canvas — automatically calculating mating RF Flanges,
+ * branch OLETs (TOL/WOL/SOL), Nipples, Purging Flanges/Elbows, and Sensing
+ * Line Isolation Ball Valves.
  */
 
 const CATEGORY_ORDER = {
   ij: 1,
   bv: 2,
-  fs: 3,
-  dgf: 4,
-  reducer: 5,
-  expander: 5,
-  ssv: 6,
-  reg: 7,
-  rv: 8,
-  tm: 9,
-  pg: 10,
-  purging_point: 11,
-  offtake_point: 12,
-  tee: 13,
+  flange: 3,
+  fs: 4,
+  dgf: 5,
+  reducer: 6,
+  expander: 6,
+  ssv: 7,
+  reg: 8,
+  rv: 9,
+  tm: 10,
+  meter: 10,
+  pg: 11,
+  purging_point: 12,
+  offtake_point: 13,
   sensing_line: 14,
+  olet: 15,
+  nipple: 16,
+  elbow: 17,
+  tee: 18,
+  line_pipe: 19,
 };
 
 const EXCLUDED_VIRTUAL_TYPES = new Set(['drs', 'outlet']);
+const FLANGEABLE_TYPES = new Set(['bv', 'fs', 'dgf', 'tm', 'meter']);
+const VALID_OLETS = new Set(['TOL', 'WOL', 'SOL']);
+
+export function parseSizeInches(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  const s = String(val || '').replace(/"/g, '').trim();
+  if (s === '1/2') return 0.5;
+  if (s === '3/4') return 0.75;
+  if (s === '1-1/2' || s === '1.5') return 1.5;
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 4;
+}
+
+export function normalizeDiaString(val, fallback = '4"') {
+  if (val === null || val === undefined || val === '') return fallback;
+  const s = String(val).trim();
+  if (!s) return fallback;
+  return s.endsWith('"') ? s : `${s}"`;
+}
+
+export function normalizePgSize(node) {
+  if (node?.pgSize) return normalizeDiaString(node.pgSize, '1/2"');
+  if (node?.sizeOption && !/psig/i.test(node.sizeOption)) {
+    return normalizeDiaString(node.sizeOption, '1/2"');
+  }
+  return '1/2"';
+}
+
+export function normalizeOletType(val) {
+  const up = String(val || 'TOL').toUpperCase().trim();
+  return VALID_OLETS.has(up) ? up : 'TOL';
+}
 
 function formatSize(node) {
   if (node.type === 'pg') {
-    if (node.maxScale) return `0–${node.maxScale} psig`;
-    return node.sizeOption || '0–100 psig';
+    return normalizePgSize(node);
   }
-  if (node.sizeOption) return node.sizeOption;
+  if (node.sizeOption && !/psig/i.test(node.sizeOption)) return node.sizeOption;
   if (node.nominalSize !== undefined && node.nominalSize !== null) {
     return `${node.nominalSize}"`;
   }
   return '4"';
 }
 
+/**
+ * Auto-detects host pipe diameter for a Pressure Gauge (`pg`) from its connected
+ * pipe/edge or parent component node; falls back to `4"` if unconnected.
+ */
+export function detectHostPipeDiaForPg(pgNode, edges = [], nodeMap = new Map()) {
+  if (!pgNode) return '4"';
+  if (pgNode.hostPipeDia) return normalizeDiaString(pgNode.hostPipeDia, '4"');
+
+  for (const e of edges) {
+    const u = e.sourceNodeId || e.from;
+    const v = e.targetNodeId || e.to;
+    if (u !== pgNode.id && v !== pgNode.id) continue;
+
+    // Prefer explicit host pipe diameter on connecting edge if >= 1"
+    const edgeDia = Number(e.pipeSizeInch || e.nominalSize);
+    if (Number.isFinite(edgeDia) && edgeDia >= 1) {
+      return `${edgeDia}"`;
+    }
+
+    const peerId = u === pgNode.id ? v : u;
+    const peer = nodeMap.get(peerId);
+    if (peer) {
+      if (peer.sizeOption && !/psig/i.test(peer.sizeOption)) {
+        return normalizeDiaString(peer.sizeOption, '4"');
+      }
+      if (Number(peer.nominalSize) >= 1) {
+        return `${peer.nominalSize}"`;
+      }
+    }
+  }
+
+  return '4"';
+}
+
+/**
+ * Auto-detects tapped host pipe diameter for a Sensing Line (`wireType === 'sensing'`)
+ * by walking `sourceTap.edgeId` (supports T-branched sensing lines too) or source node.
+ */
+export function detectHostPipeDiaForSensing(
+  edge,
+  nodeMap = new Map(),
+  edgeMap = new Map(),
+  depth = 0
+) {
+  if (!edge || depth > 5) return '4"';
+  if (edge.hostPipeDia) return normalizeDiaString(edge.hostPipeDia, '4"');
+
+  if (edge.sourceTap?.edgeId) {
+    const hostEdge = edgeMap.get(edge.sourceTap.edgeId);
+    if (hostEdge) {
+      const isHostSensing =
+        hostEdge.wireType === 'sensing' || hostEdge.kind === 'sensing';
+      if (isHostSensing) {
+        return detectHostPipeDiaForSensing(hostEdge, nodeMap, edgeMap, depth + 1);
+      }
+      const edgeDia = Number(hostEdge.pipeSizeInch || hostEdge.nominalSize);
+      if (Number.isFinite(edgeDia) && edgeDia >= 1) {
+        return `${edgeDia}"`;
+      }
+      const hFrom = nodeMap.get(hostEdge.sourceNodeId || hostEdge.from);
+      const hTo = nodeMap.get(hostEdge.targetNodeId || hostEdge.to);
+      const candidate = hFrom?.nominalSize || hTo?.nominalSize;
+      if (Number(candidate) >= 1) return `${candidate}"`;
+    }
+  }
+
+  const srcId = edge.sourceNodeId || edge.from;
+  const srcNode = srcId ? nodeMap.get(srcId) : null;
+  if (srcNode && Number(srcNode.nominalSize) >= 1) {
+    return `${srcNode.nominalSize}"`;
+  }
+
+  return '4"';
+}
+
+function addOrMergeGroup(groups, item) {
+  const existing = groups.get(item.key);
+  if (!existing) {
+    groups.set(item.key, {
+      ...item,
+      qty: Number(item.qty) || 0,
+      nodeIds: Array.isArray(item.nodeIds) ? [...item.nodeIds] : [],
+      edgeIds: Array.isArray(item.edgeIds) ? [...item.edgeIds] : [],
+      isAuto: Boolean(item.isAuto),
+    });
+    return;
+  }
+
+  existing.qty += Number(item.qty) || 0;
+  if (Array.isArray(item.nodeIds)) {
+    for (const id of item.nodeIds) {
+      if (id && !existing.nodeIds.includes(id)) existing.nodeIds.push(id);
+    }
+  }
+  if (Array.isArray(item.edgeIds)) {
+    for (const id of item.edgeIds) {
+      if (id && !existing.edgeIds.includes(id)) existing.edgeIds.push(id);
+    }
+  }
+  // If any manual node contributes to this row, clear pure-auto flag
+  if (!item.isAuto) {
+    existing.isAuto = false;
+  }
+}
+
 function describeNode(node) {
   const size = formatSize(node);
   const ansi = node.ansiClass || '150#';
+  const withFlange = node.withFlange !== false;
+  const endConnLabel = withFlange ? 'Flanged' : 'Welded / Threaded';
   const rating = node.type === 'pg' ? '4" Dial SS316' : `ANSI ${ansi}`;
 
   switch (node.type) {
     case 'ij':
       return {
         groupType: 'ij',
+        keyExtra: '',
         name: 'Insulating Joint (Monolithic)',
+        officialName: `${size} ${ansi} Insulating Joint`,
         spec: `${size} ANSI ${ansi}`,
         rating,
-        meterRating: '',
         category: 'Piping',
       };
     case 'bv':
       return {
         groupType: 'bv',
-        name: 'Flanged Ball Valve',
-        spec: `${size} ANSI ${ansi} Full Bore`,
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: withFlange ? 'Flanged Ball Valve' : 'Ball Valve (Welded / Threaded)',
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Ball Valve`,
+        spec: `${size} ANSI ${ansi} Full Bore · ${endConnLabel}`,
         rating,
-        meterRating: '',
         category: 'Valves',
       };
     case 'fs':
       return {
         groupType: 'fs',
-        name: 'Flanged Filter Separator',
-        spec: `${size} ANSI ${ansi} Coalescing`,
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: withFlange
+          ? 'Flanged Filter Separator'
+          : 'Filter Separator (Welded)',
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Filter Separator`,
+        spec: `${size} ANSI ${ansi} Coalescing · ${endConnLabel}`,
         rating,
-        meterRating: '',
         category: 'Filtration',
       };
     case 'dgf':
       return {
         groupType: 'dgf',
-        name: '5-Micron Dry Gas Filter',
-        spec: `${size} ANSI ${ansi} w/ ΔP Gauge`,
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: withFlange
+          ? '5-Micron Dry Gas Filter (Flanged)'
+          : '5-Micron Dry Gas Filter (Welded)',
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Dry Gas Filter`,
+        spec: `${size} ANSI ${ansi} w/ ΔP Gauge · ${endConnLabel}`,
         rating,
-        meterRating: '',
         category: 'Filtration',
       };
     case 'reducer':
     case 'expander':
       return {
         groupType: 'reducer',
+        keyExtra: '',
         name: 'Concentric Reducer / Expander',
+        officialName: `${size} Reducer Sch-40`,
         spec: `${size} Sch-40 Butt-Weld`,
         rating: 'ASTM A234 WPB',
-        meterRating: '',
         category: 'Piping',
       };
     case 'ssv':
       return {
         groupType: 'ssv',
+        keyExtra: '',
         name: 'Slam-Shut Safety Valve (SSV)',
+        officialName: `${size} ${ansi} Slam-Shut Valve (SSV)`,
         spec: `${size} ANSI ${ansi} Overpressure Trip`,
         rating,
-        meterRating: '',
         category: 'Safety',
       };
     case 'reg':
       return {
         groupType: 'reg',
+        keyExtra: node.series || '',
         name: `Pilot Pressure Regulator${node.brandName ? ` (${node.brandName})` : ''}`,
+        officialName: `${size} ${ansi} Regulator`,
         spec: `${size} ANSI ${ansi}${node.series ? ` · ${node.series}` : ''}`,
         rating,
-        meterRating: node.series || '',
         category: 'Regulation',
       };
     case 'rv':
       return {
         groupType: 'rv',
+        keyExtra: '',
         name: 'Token Relief Valve (RV)',
+        officialName: `${size} Relief Valve`,
         spec: `${size} ANSI ${ansi} Spring-Loaded`,
         rating,
-        meterRating: '',
         category: 'Safety',
       };
-    case 'tm': {
+    case 'tm':
+    case 'meter': {
       const gSize = node.gSize || 'G-250';
       return {
         groupType: 'tm',
-        name: 'Turbine Gas Meter + EVC',
-        spec: `${size} ${gSize} ANSI ${ansi}`,
+        keyExtra: `${gSize}|${withFlange ? 'flanged' : 'non-flanged'}`,
+        name: withFlange
+          ? 'Turbine Gas Meter + EVC (Flanged)'
+          : 'Turbine Gas Meter + EVC (Non-Flanged)',
+        officialName: `${size} ${ansi} ${gSize} Turbine Meter`,
+        spec: `${size} ${gSize} ANSI ${ansi} · ${endConnLabel}`,
         rating,
-        meterRating: gSize,
         category: 'Metering',
       };
     }
-    case 'pg':
+    case 'pg': {
+      const range = node.maxScale ? `0–${node.maxScale} psig` : '0–100 psig';
       return {
         groupType: 'pg',
-        name: 'Bourdon Pressure Gauge w/ Siphon',
-        spec: `${size} Dial Gauge`,
+        keyExtra: range,
+        name: `${size} ${range} Pressure Gauge (PG)`,
+        officialName: `${size} ${range} Pressure Gauge (PG)`,
+        spec: `${size} NPT · ${range} Dial Gauge`,
         rating: '4" Dial SS316',
-        meterRating: '',
         category: 'Instrumentation',
       };
+    }
     case 'purging_point':
       return {
         groupType: 'purging_point',
-        name: 'Purging Valve Assembly',
+        keyExtra: '',
+        name: `${size} ${ansi} Purging Point Valve`,
+        officialName: `${size} ${ansi} Purging Point Valve`,
         spec: `${size} ANSI ${ansi} w/ Vent Cap`,
         rating,
-        meterRating: '',
         category: 'Safety / Maintenance',
       };
     case 'offtake_point':
       return {
         groupType: 'offtake_point',
+        keyExtra: '',
         name: 'Offtake Valve w/ Blind Flange',
+        officialName: `${size} ${ansi} Offtake Valve w/ Blind Flange`,
         spec: `${size} ANSI ${ansi} Spare Branch`,
         rating,
-        meterRating: '',
         category: 'Piping / Branch',
       };
     case 'tee':
       return {
         groupType: 'tee',
+        keyExtra: '',
         name: 'Header Tee / Pipe Fitting',
+        officialName: `${size} Equal Tee Sch-40`,
         spec: `${size} Sch-40 Carbon Steel`,
         rating: 'ASTM A234 WPB',
-        meterRating: '',
         category: 'Piping',
       };
     default:
       return {
         groupType: node.type || 'other',
+        keyExtra: '',
         name: node.label || 'Process Component',
+        officialName: `${size} ${ansi} ${node.label || 'Component'}`,
         spec: `${size} ANSI ${ansi}`,
         rating,
-        meterRating: '',
         category: 'General',
       };
   }
 }
 
+function addFlange(groups, sizeStr, ansi, qty, nodeId) {
+  const normSize = normalizeDiaString(sizeStr, '4"');
+  const normAnsi = ansi || '150#';
+  addOrMergeGroup(groups, {
+    key: `flange|${normSize}|${normAnsi}|`,
+    groupType: 'flange',
+    sortOrder: CATEGORY_ORDER.flange,
+    size: normSize,
+    nominalSize: parseSizeInches(normSize),
+    ansiClass: normAnsi,
+    name: `${normSize} ${normAnsi} RF Flange`,
+    officialName: `${normSize} ${normAnsi} RF Flange`,
+    spec: `${normSize} ANSI ${normAnsi} Raised Face Mating Flange`,
+    rating: `ANSI ${normAnsi}`,
+    category: 'Flanges',
+    qty,
+    customUnit: null,
+    isAuto: true,
+    nodeIds: nodeId ? [nodeId] : [],
+    edgeIds: [],
+  });
+}
+
+function addOlet(groups, sizeSpec, oletType, sourceCtx = {}) {
+  const normOlet = normalizeOletType(oletType);
+  addOrMergeGroup(groups, {
+    key: `olet|${sizeSpec}|${normOlet}|`,
+    groupType: 'olet',
+    sortOrder: CATEGORY_ORDER.olet,
+    size: sizeSpec,
+    nominalSize: parseSizeInches(sizeSpec),
+    ansiClass: '3000#',
+    name: `${sizeSpec} ${normOlet}`,
+    officialName: `${sizeSpec} ${normOlet}`,
+    spec: `${sizeSpec} Forged Branch ${normOlet}`,
+    rating: 'ASTM A105',
+    category: 'Branch Fittings',
+    qty: 1,
+    customUnit: null,
+    isAuto: true,
+    nodeIds: sourceCtx.nodeId ? [sourceCtx.nodeId] : [],
+    edgeIds: sourceCtx.edgeId ? [sourceCtx.edgeId] : [],
+  });
+}
+
+function addNipple(groups, sizeSpec, sourceCtx = {}) {
+  addOrMergeGroup(groups, {
+    key: `nipple|${sizeSpec}|Sch-80|`,
+    groupType: 'nipple',
+    sortOrder: CATEGORY_ORDER.nipple,
+    size: sizeSpec,
+    nominalSize: parseSizeInches(sizeSpec),
+    ansiClass: 'Sch-80',
+    name: `${sizeSpec} Nipple`,
+    officialName: `${sizeSpec} Nipple`,
+    spec: `${sizeSpec} Sch-80 Carbon Steel Nipple`,
+    rating: 'ASTM A106 Gr-B',
+    category: 'Branch Fittings',
+    qty: 1,
+    customUnit: null,
+    isAuto: true,
+    nodeIds: sourceCtx.nodeId ? [sourceCtx.nodeId] : [],
+    edgeIds: sourceCtx.edgeId ? [sourceCtx.edgeId] : [],
+  });
+}
+
+function addElbow(groups, sizeStr, qty, sourceCtx = {}) {
+  const normSize = normalizeDiaString(sizeStr, '2"');
+  addOrMergeGroup(groups, {
+    key: `elbow|${normSize}|Sch-40|`,
+    groupType: 'elbow',
+    sortOrder: CATEGORY_ORDER.elbow,
+    size: normSize,
+    nominalSize: parseSizeInches(normSize),
+    ansiClass: 'Sch-40',
+    name: `${normSize} 90° Elbow (Sch-40)`,
+    officialName: `${normSize} 90 Deg Elbow Sch-40`,
+    spec: `${normSize} Butt-Weld Carbon Steel`,
+    rating: 'ASTM A234 WPB',
+    category: 'Piping',
+    qty,
+    customUnit: null,
+    isAuto: Boolean(sourceCtx.isAuto),
+    nodeIds: sourceCtx.nodeId ? [sourceCtx.nodeId] : [],
+    edgeIds: sourceCtx.edgeId ? [sourceCtx.edgeId] : [],
+  });
+}
+
 /**
- * Aggregates all placed physical components & sensing lines into a clean,
- * sorted, grouped Bill of Materials.
+ * Aggregates all placed physical components, auto-derived mating flanges,
+ * branch OLETs, nipples, elbows, line pipes, and sensing line accessories
+ * into a clean, sorted, grouped Bill of Materials.
  */
-export function aggregateCanvasBom(nodes = [], edges = [], sensingLineFactor = 10) {
+export function aggregateCanvasBom(
+  nodes = [],
+  edges = [],
+  sensingLineFactor = 10,
+  sensingLineInches = null
+) {
   const groups = new Map();
   let boundaryCount = 0;
+
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edgeMap = new Map(edges.map((e) => [e.id, e]));
 
   for (const node of nodes) {
     if (EXCLUDED_VIRTUAL_TYPES.has(node.type)) {
@@ -191,66 +461,229 @@ export function aggregateCanvasBom(nodes = [], edges = [], sensingLineFactor = 1
     const size = formatSize(node);
     const ansi = node.ansiClass || '150#';
     const desc = describeNode(node);
-    const key = `${desc.groupType}|${size}|${ansi}|${desc.meterRating}`;
+    const key = `${desc.groupType}|${size}|${ansi}|${desc.keyExtra || ''}`;
 
-    if (!groups.has(key)) {
-      groups.set(key, {
-        key,
-        groupType: desc.groupType,
-        sortOrder: CATEGORY_ORDER[desc.groupType] ?? 50,
-        size,
-        nominalSize: Number(node.nominalSize) || 0,
-        ansiClass: ansi,
-        name: desc.name,
-        spec: desc.spec,
-        rating: desc.rating,
-        category: desc.category,
-        qty: 0,
-        nodeIds: [],
-        edgeIds: [],
-      });
+    addOrMergeGroup(groups, {
+      key,
+      groupType: desc.groupType,
+      sortOrder: CATEGORY_ORDER[desc.groupType] ?? 50,
+      size,
+      nominalSize: parseSizeInches(size),
+      ansiClass: ansi,
+      name: desc.name,
+      officialName: desc.officialName,
+      spec: desc.spec,
+      rating: desc.rating,
+      category: desc.category,
+      qty: 1,
+      customUnit: null,
+      isAuto: false,
+      nodeIds: [node.id],
+      edgeIds: [],
+    });
+
+    // Rule 1: Flanged vs. Non-Flanged (+2 matching RF Flanges per unit for BV, FS, DGF, Turbine Meter)
+    if (FLANGEABLE_TYPES.has(node.type) && node.withFlange !== false) {
+      addFlange(groups, size, ansi, 2, node.id);
     }
 
-    const entry = groups.get(key);
-    entry.qty += 1;
-    entry.nodeIds.push(node.id);
+    // Rule 2: Pressure Gauge (`pg`) Auto-BOM (OLET + Nipple matching `${pgSize} x ${hostPipeDia}`)
+    if (node.type === 'pg') {
+      const pgSize = normalizePgSize(node);
+      const oletType = normalizeOletType(node.oletType);
+      const hostDia = detectHostPipeDiaForPg(node, edges, nodeMap);
+      const branchSpec = `${pgSize} x ${hostDia}`;
+      addOlet(groups, branchSpec, oletType, { nodeId: node.id });
+      addNipple(groups, branchSpec, { nodeId: node.id });
+    }
+
+    // Rule 3: Purging Point (`purging_point`) Auto-BOM
+    // Adds: OLET (`${size} ${oletType}`), Nipple (`${size} Nipple`), 1" Flange, 2" Flange, 2" 90° Elbow
+    if (node.type === 'purging_point') {
+      const oletType = normalizeOletType(node.oletType);
+      addOlet(groups, size, oletType, { nodeId: node.id });
+      addNipple(groups, size, { nodeId: node.id });
+      addFlange(groups, '1"', ansi, 1, node.id);
+      addFlange(groups, '2"', ansi, 1, node.id);
+      addElbow(groups, '2"', 1, { nodeId: node.id, isAuto: true });
+    }
   }
 
-  // Count Sensing / Impulse Line Assemblies present on the canvas
+  // Count wired process Line Pipes (API 5L Gr-B) & 90° Elbows directly from canvas pipe edges
+  const pipeEdges = edges.filter(
+    (e) => e.wireType !== 'sensing' && e.kind !== 'sensing' && e.kind !== 'instrument'
+  );
+
+  const pipeLenBySize = new Map();
+  const elbowsBySize = new Map();
+
+  for (const edge of pipeEdges) {
+    const res = resolveEdgePolyline(edge, nodeMap, edgeMap);
+    if (!res?.points || res.points.length < 2) continue;
+    const pts = res.points;
+    const fromNode = nodeMap.get(edge.sourceNodeId || edge.from);
+    const toNode = nodeMap.get(edge.targetNodeId || edge.to);
+    const sz =
+      Number(edge.pipeSizeInch || edge.nominalSize) ||
+      Number(fromNode?.nominalSize) ||
+      Number(toNode?.nominalSize) ||
+      4;
+
+    let segLenPx = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      segLenPx += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+    if (segLenPx > 4) {
+      if (!pipeLenBySize.has(sz)) pipeLenBySize.set(sz, { pxLen: 0, edgeIds: [] });
+      const pEntry = pipeLenBySize.get(sz);
+      pEntry.pxLen += segLenPx;
+      pEntry.edgeIds.push(edge.id);
+    }
+
+    let bends = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const c = pts[i + 1];
+      const d1 = Math.hypot(b.x - a.x, b.y - a.y);
+      const d2 = Math.hypot(c.x - b.x, c.y - b.y);
+      if (d1 < 6 || d2 < 6) continue;
+      const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (d1 * d2);
+      if (Math.abs(dot) < 0.35) {
+        bends += 1;
+      }
+    }
+    if (bends > 0) {
+      if (!elbowsBySize.has(sz)) elbowsBySize.set(sz, { count: 0, edgeIds: [] });
+      const elEntry = elbowsBySize.get(sz);
+      elEntry.count += bends;
+      elEntry.edgeIds.push(edge.id);
+    }
+  }
+
+  for (const [sz, info] of elbowsBySize.entries()) {
+    const sizeStr = `${sz}"`;
+    for (const edgeId of info.edgeIds) {
+      // merge edgeIds cleanly
+      addOrMergeGroup(groups, {
+        key: `elbow|${sizeStr}|Sch-40|`,
+        groupType: 'elbow',
+        sortOrder: CATEGORY_ORDER.elbow,
+        size: sizeStr,
+        nominalSize: sz,
+        ansiClass: 'Sch-40',
+        name: `${sizeStr} 90° Elbow (Sch-40)`,
+        officialName: `${sizeStr} 90 Deg Elbow Sch-40`,
+        spec: `${sizeStr} Butt-Weld Carbon Steel`,
+        rating: 'ASTM A234 WPB',
+        category: 'Piping',
+        qty: 0,
+        customUnit: null,
+        isAuto: true,
+        nodeIds: [],
+        edgeIds: [edgeId],
+      });
+    }
+    addElbow(groups, sizeStr, info.count, { isAuto: true });
+  }
+
+  for (const [sz, info] of pipeLenBySize.entries()) {
+    const sizeStr = `${sz}"`;
+    const meters = Math.max(1, Math.round(info.pxLen / 65));
+    addOrMergeGroup(groups, {
+      key: `line_pipe|${sizeStr}|API 5L|`,
+      groupType: 'line_pipe',
+      sortOrder: CATEGORY_ORDER.line_pipe,
+      size: sizeStr,
+      nominalSize: sz,
+      ansiClass: 'API 5L Gr-B',
+      name: `${sizeStr} API 5L Gr-B Line Pipe`,
+      officialName: `${sizeStr} NB API 5L Gr-B Line Pipe`,
+      spec: `${sizeStr} NB Sch-40 Carbon Steel`,
+      rating: 'API 5L Gr-B',
+      category: 'Piping',
+      qty: meters,
+      customUnit: 'METER',
+      isAuto: true,
+      nodeIds: [],
+      edgeIds: info.edgeIds,
+    });
+  }
+
+  // Rule 4: Sensing Line (`wireType === 'sensing'`) Auto-BOM
+  // For each sensing wire: Sensing Line Assembly + OLET + Nipple + Isolation Ball Valve
   const factor = [4, 5, 7, 10].includes(Number(sensingLineFactor))
     ? Number(sensingLineFactor)
     : 10;
+  const resolvedLenInch =
+    Number(sensingLineInches) > 0 ? Number(sensingLineInches) : factor * 6;
   const sensingEdges = edges.filter(
     (e) => e.wireType === 'sensing' || e.kind === 'sensing'
   );
-  if (sensingEdges.length > 0) {
-    groups.set('sensing_line|1/2"|SS316|', {
-      key: 'sensing_line|1/2"|SS316|',
+
+  for (const sEdge of sensingEdges) {
+    const sensingSize = normalizeDiaString(sEdge.sensingSize, '1/2"');
+    const oletType = normalizeOletType(sEdge.oletType);
+    const hostDia = detectHostPipeDiaForSensing(sEdge, nodeMap, edgeMap);
+    const branchSpec = `${sensingSize} x ${hostDia}`;
+
+    // 1. Sensing Line Assembly
+    addOrMergeGroup(groups, {
+      key: `sensing_line|${sensingSize}|${factor}D-${resolvedLenInch}|`,
       groupType: 'sensing_line',
       sortOrder: CATEGORY_ORDER.sensing_line,
-      size: '1/2"',
-      nominalSize: 0.5,
+      size: sensingSize,
+      nominalSize: parseSizeInches(sensingSize),
       ansiClass: 'SS316',
-      name: `${factor}D Sensing Line Assembly`,
-      spec: '1/2" OD SS316 Impulse Tubing w/ Fittings',
+      name: `${factor}D Sensing Line (${sensingSize}, ${resolvedLenInch}")`,
+      officialName: `${factor}D Sensing Line (${sensingSize}, ${resolvedLenInch}")`,
+      spec: `${sensingSize} OD SS316 Impulse Tubing w/ Fittings`,
       rating: 'SS316 Tube',
       category: 'Instrumentation',
-      qty: sensingEdges.length,
+      qty: 1,
+      customUnit: null,
+      isAuto: false,
       nodeIds: [],
-      edgeIds: sensingEdges.map((e) => e.id),
+      edgeIds: [sEdge.id],
+    });
+
+    // 2. Sensing OLET (`${sensingSize} x ${hostPipeDia} ${oletType}`)
+    addOlet(groups, branchSpec, oletType, { edgeId: sEdge.id });
+
+    // 3. Sensing Nipple (`${sensingSize} x ${hostPipeDia} Nipple`)
+    addNipple(groups, branchSpec, { edgeId: sEdge.id });
+
+    // 4. Sensing Isolation Ball Valve (`${sensingSize} (${branchSpec}) Isolation Ball Valve`)
+    addOrMergeGroup(groups, {
+      key: `bv|${branchSpec}|150#|sensing-iso`,
+      groupType: 'bv',
+      sortOrder: CATEGORY_ORDER.bv,
+      size: branchSpec,
+      nominalSize: parseSizeInches(sensingSize),
+      ansiClass: '150#',
+      name: `${branchSpec} Isolation Ball Valve`,
+      officialName: `${sensingSize} (${branchSpec}) Isolation Ball Valve`,
+      spec: `${sensingSize} (${branchSpec}) Sensing Isolation Ball Valve`,
+      rating: 'ANSI 150#',
+      category: 'Valves',
+      qty: 1,
+      customUnit: null,
+      isAuto: true,
+      nodeIds: [],
+      edgeIds: [sEdge.id],
     });
   }
 
   const sorted = Array.from(groups.values()).sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     if (a.nominalSize !== b.nominalSize) return b.nominalSize - a.nominalSize;
-    return a.spec.localeCompare(b.spec);
+    return a.name.localeCompare(b.name);
   });
 
   const items = sorted.map((item, idx) => ({
     ...item,
     itemNo: String(idx + 1).padStart(2, '0'),
-    unit: item.qty === 1 ? 'No.' : 'Nos.',
+    unit: item.customUnit || (item.qty === 1 ? 'No.' : 'Nos.'),
   }));
 
   const totalQty = items.reduce((sum, item) => sum + item.qty, 0);

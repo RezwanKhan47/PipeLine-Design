@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { resolveEdgePolyline } from './portUtils.js';
 export { exportOfficialCadPdf, buildOfficialPdfHtml } from './officialPdfExporter.js';
+export { exportPdfSheetFromElement, buildPrintSheetDocumentHtml } from './pdfSheetExporter.js';
 
 function sanitizeFilename(name) {
   return (name || 'cms-design')

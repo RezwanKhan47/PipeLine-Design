@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import TopNavBar from './components/layout/TopNavBar';
 import CalculationStudio from './components/calculation/CalculationStudio';
 import PidSimulator from './components/simulator/PidSimulator';
+import PdfMetadataModal from './components/simulator/PdfMetadataModal';
 import { useCmsStore } from './store/useCmsStore';
 
 export default function App() {
@@ -21,6 +22,7 @@ export default function App() {
     <div className="min-h-screen bg-background text-on-background font-body flex flex-col">
       <TopNavBar />
       {activeTab === 'calculation' ? <CalculationStudio /> : <PidSimulator />}
+      <PdfMetadataModal />
     </div>
   );
 }

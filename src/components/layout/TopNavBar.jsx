@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 import { SAMPLE_PRESETS } from '../../catalogs/cmsCatalog';
-import { exportToExcel, exportToPdfReport, exportOfficialCadPdf } from '../../simulator/exporters';
+import { exportToExcel, exportToPdfReport } from '../../simulator/exporters';
 import { aggregateCanvasBom } from '../../engine/canvasBomAggregator';
 
 export default function TopNavBar() {
@@ -23,6 +23,7 @@ export default function TopNavBar() {
   const stopSimulation = useCmsStore((s) => s.stopSimulation);
   const theme = useCmsStore((s) => s.theme);
   const toggleTheme = useCmsStore((s) => s.toggleTheme);
+  const openPdfModal = useCmsStore((s) => s.openPdfModal);
 
   const [sampleOpen, setSampleOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -54,7 +55,8 @@ export default function TopNavBar() {
     aggregateCanvasBom(
       simNodes,
       simEdges,
-      calcResults?.regulatorSizing?.sensingLineFactor || 10
+      calcResults?.regulatorSizing?.sensingLineFactor || 10,
+      calcResults?.regulatorSizing?.sensingLineInches || 60
     ).items;
 
   const handleExcelExport = () => {
@@ -78,14 +80,8 @@ export default function TopNavBar() {
   };
 
   const handleOfficialCadPdfExport = () => {
-    exportOfficialCadPdf({
-      projectTitle,
-      nodes: simNodes,
-      edges: simEdges,
-      inputs: { sourcePressure, reqPressure, constants },
-      calcResults,
-    });
     setExportOpen(false);
+    openPdfModal();
   };
 
   return (
@@ -312,24 +308,38 @@ export default function TopNavBar() {
           )}
         </div>
 
-        {/* Quick Start / Stop Simulation Button (visible when in P&ID Simulator) */}
+        {/* Quick Export Official PDF + Start / Stop Simulation Buttons (visible in P&ID Simulator) */}
         {activeTab === 'simulator' && (
-          <button
-            type="button"
-            onClick={simMode === 'edit' ? startSimulation : stopSimulation}
-            className={`inline-flex items-center justify-center gap-xs px-md py-xs rounded-sm font-label text-label-md transition-opacity hover:opacity-90 ${
-              simMode === 'edit'
-                ? 'bg-secondary text-white'
-                : 'bg-error text-on-error'
-            }`}
-          >
-            <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
-              {simMode === 'edit' ? 'play_arrow' : 'stop'}
-            </span>
-            <span className="hidden lg:inline">
-              {simMode === 'edit' ? 'Start Sim' : 'Stop Sim'}
-            </span>
-          </button>
+          <>
+            <button
+              id="btn-topbar-official-pdf"
+              type="button"
+              onClick={openPdfModal}
+              title="Open Report Metadata modal and generate Official BGDCL CAD PDF Sheet"
+              className="inline-flex items-center justify-center gap-xs px-sm py-xs rounded-sm bg-primary-container text-on-primary-container border border-primary/40 hover:bg-primary hover:text-on-primary font-label text-label-md transition-colors"
+            >
+              <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
+                picture_as_pdf
+              </span>
+              <span className="hidden md:inline">Official PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={simMode === 'edit' ? startSimulation : stopSimulation}
+              className={`inline-flex items-center justify-center gap-xs px-md py-xs rounded-sm font-label text-label-md transition-opacity hover:opacity-90 ${
+                simMode === 'edit'
+                  ? 'bg-secondary text-white'
+                  : 'bg-error text-on-error'
+              }`}
+            >
+              <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
+                {simMode === 'edit' ? 'play_arrow' : 'stop'}
+              </span>
+              <span className="hidden lg:inline">
+                {simMode === 'edit' ? 'Start Sim' : 'Stop Sim'}
+              </span>
+            </button>
+          </>
         )}
 
         {/* Primary Sync to Simulator CTA */}

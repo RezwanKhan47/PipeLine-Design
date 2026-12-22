@@ -1,8 +1,25 @@
 import React, { useMemo } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 import { COMPONENT_SIZE_OPTIONS } from './ComponentPalette';
-import { aggregateCanvasBom } from '../../engine/canvasBomAggregator';
+import {
+  aggregateCanvasBom,
+  detectHostPipeDiaForPg,
+  detectHostPipeDiaForSensing,
+  normalizeOletType,
+  normalizePgSize,
+} from '../../engine/canvasBomAggregator';
 import { exportCanvasBomToExcel } from '../../simulator/exporters';
+
+const OLET_TYPES = [
+  { value: 'TOL', label: 'TOL (Threadolet)' },
+  { value: 'WOL', label: 'WOL (Weldolet)' },
+  { value: 'SOL', label: 'SOL (Sockolet)' },
+];
+
+const HOST_PIPE_DIAS = ['1"', '1.5"', '2"', '3"', '4"', '6"', '8"', '10"', '12"'];
+const SMALL_BRANCH_SIZES = ['1/2"', '3/4"', '1"'];
+const PG_SCALE_OPTIONS = [30, 60, 100, 150, 300];
+const FLANGEABLE_NODE_TYPES = new Set(['bv', 'fs', 'dgf', 'tm', 'meter']);
 
 const NODE_TYPE_META = {
   drs: { icon: 'gas_meter', subtitle: 'Inlet Gas Source' },
@@ -38,8 +55,17 @@ export default function RightSidebar({ physics }) {
   const flashBomHighlight = useCmsStore((s) => s.flashBomHighlight);
 
   const canvasBom = useMemo(
-    () => aggregateCanvasBom(sim.nodes, sim.edges, sensingLineFactor),
-    [sim.nodes, sim.edges, sensingLineFactor]
+    () => aggregateCanvasBom(sim.nodes, sim.edges, sensingLineFactor, sensingLineInches),
+    [sim.nodes, sim.edges, sensingLineFactor, sensingLineInches]
+  );
+
+  const nodeMap = useMemo(
+    () => new Map(sim.nodes.map((n) => [n.id, n])),
+    [sim.nodes]
+  );
+  const edgeMap = useMemo(
+    () => new Map(sim.edges.map((e) => [e.id, e])),
+    [sim.edges]
   );
 
   const setSimField = useCmsStore((s) => s.setSimField);
@@ -319,7 +345,9 @@ export default function RightSidebar({ physics }) {
                       Nominal Size
                     </span>
                     <span className="font-mono text-mono-md text-on-surface tabular-nums">
-                      {selectedEdge.pipeSizeInch || selectedEdge.nominalSize || 4}&quot;
+                      {selectedEdge.wireType === 'sensing' || selectedEdge.kind === 'sensing'
+                        ? selectedEdge.sensingSize || '1/2"'
+                        : `${selectedEdge.pipeSizeInch || selectedEdge.nominalSize || 4}"`}
                     </span>
                   </div>
                 </div>
@@ -355,48 +383,129 @@ export default function RightSidebar({ physics }) {
                   </div>
                 </div>
 
-                {/* Sensing Line Label Controls */}
-                {(selectedEdge.wireType === 'sensing' || selectedEdge.kind === 'sensing') && (
-                  <div className="flex flex-col gap-sm pt-sm border-t border-outline">
-                    <div className="flex items-center justify-between">
+                {/* Sensing Line Size, OLET, Host Pipe & Label Controls */}
+                {(selectedEdge.wireType === 'sensing' || selectedEdge.kind === 'sensing') && (() => {
+                  const sSize = selectedEdge.sensingSize || '1/2"';
+                  const sOlet = normalizeOletType(selectedEdge.oletType);
+                  const autoHostDia = detectHostPipeDiaForSensing(
+                    { ...selectedEdge, hostPipeDia: null },
+                    nodeMap,
+                    edgeMap
+                  );
+                  const effectiveHostDia = selectedEdge.hostPipeDia || autoHostDia;
+
+                  return (
+                    <div className="flex flex-col gap-sm pt-sm border-t border-outline">
                       <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                        Sensing Label
+                        Sensing Line Fittings (BOM)
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
+                      <div className="grid grid-cols-2 gap-xs">
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-[11px] text-on-surface-variant">
+                            Sensing Size
+                          </span>
+                          <select
+                            aria-label="Sensing line size"
+                            value={sSize}
+                            onChange={(e) =>
+                              updateEdge(selectedEdge.id, { sensingSize: e.target.value })
+                            }
+                            className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                          >
+                            {SMALL_BRANCH_SIZES.map((sz) => (
+                              <option key={sz} value={sz}>
+                                {sz}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-[11px] text-on-surface-variant">
+                            OLET Type
+                          </span>
+                          <select
+                            aria-label="Sensing OLET type"
+                            value={sOlet}
+                            onChange={(e) =>
+                              updateEdge(selectedEdge.id, { oletType: e.target.value })
+                            }
+                            className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                          >
+                            {OLET_TYPES.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.value}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <label className="flex flex-col gap-xs">
+                        <span className="font-label text-[11px] text-on-surface-variant">
+                          Host Pipe Diameter
+                        </span>
+                        <select
+                          aria-label="Sensing host pipe diameter"
+                          value={selectedEdge.hostPipeDia || '__auto__'}
+                          onChange={(e) =>
+                            updateEdge(selectedEdge.id, {
+                              hostPipeDia:
+                                e.target.value === '__auto__' ? null : e.target.value,
+                            })
+                          }
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                        >
+                          <option value="__auto__">Auto ({autoHostDia})</option>
+                          {HOST_PIPE_DIAS.map((dia) => (
+                            <option key={dia} value={dia}>
+                              {dia}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <p className="font-mono text-[11px] text-on-surface-variant bg-surface-container-low border border-outline rounded-xs px-sm py-xs">
+                        Auto-BOM: {sSize} x {effectiveHostDia} {sOlet}, Nipple &amp; Isolation BV
+                      </p>
+
+                      <div className="flex items-center justify-between pt-xs">
+                        <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                          Sensing Label
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateEdge(selectedEdge.id, {
+                              showLabel: selectedEdge.showLabel === false ? true : false,
+                            })
+                          }
+                          className={`px-sm py-0.5 rounded-full font-label text-[11px] border transition-colors ${
+                            selectedEdge.showLabel !== false
+                              ? 'bg-tertiary-container text-on-tertiary-container border-tertiary/50'
+                              : 'bg-surface-container text-on-surface-variant border-outline'
+                          }`}
+                        >
+                          {selectedEdge.showLabel !== false ? 'Visible' : 'Hidden'}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={selectedEdge.label || ''}
+                        placeholder={`e.g. ${sensingLineFactor}D Sensing (${sensingLineInches}")`}
+                        onChange={(e) =>
                           updateEdge(selectedEdge.id, {
-                            showLabel: selectedEdge.showLabel === false ? true : false,
+                            label: e.target.value,
+                            showLabel: true,
                           })
                         }
-                        className={`px-sm py-0.5 rounded-full font-label text-[11px] border transition-colors ${
-                          selectedEdge.showLabel !== false
-                            ? 'bg-tertiary-container text-on-tertiary-container border-tertiary/50'
-                            : 'bg-surface-container text-on-surface-variant border-outline'
-                        }`}
-                      >
-                        {selectedEdge.showLabel !== false ? 'Visible' : 'Hidden'}
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={selectedEdge.label || ''}
-                      placeholder={`e.g. ${sensingLineFactor}D Sensing (${sensingLineInches}")`}
-                      onChange={(e) =>
-                        updateEdge(selectedEdge.id, {
-                          label: e.target.value,
-                          showLabel: true,
-                        })
-                      }
-                      className="bg-surface-container-low border border-outline rounded-xs px-sm py-xs font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
-                    />
-                    <div className="flex flex-wrap gap-xs">
-                      {[
-                        `${sensingLineFactor}D Sensing (${sensingLineInches}")`,
-                        'SSV Impulse',
-                        'Regulator Impulse',
-                      ].map(
-                        (presetLabel) => (
+                        className="bg-surface-container-low border border-outline rounded-xs px-sm py-xs font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                      />
+                      <div className="flex flex-wrap gap-xs">
+                        {[
+                          `${sensingLineFactor}D Sensing (${sensingLineInches}")`,
+                          'SSV Impulse',
+                          'Regulator Impulse',
+                        ].map((presetLabel) => (
                           <button
                             key={presetLabel}
                             type="button"
@@ -410,11 +519,11 @@ export default function RightSidebar({ physics }) {
                           >
                             {presetLabel}
                           </button>
-                        )
-                      )}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Pipe Nominal Size (for main pipes) */}
                 {selectedEdge.wireType !== 'sensing' && selectedEdge.kind !== 'sensing' && (
@@ -827,6 +936,36 @@ export default function RightSidebar({ physics }) {
                         ))}
                       </select>
                     </label>
+
+                    {/* Purging Point OLET Type Selector & Auto-BOM Summary */}
+                    {isPurgeNode && (
+                      <div className="flex flex-col gap-xs">
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                            OLET Type
+                          </span>
+                          <select
+                            aria-label="Purging point OLET type"
+                            value={normalizeOletType(selectedNode.oletType)}
+                            onChange={(e) =>
+                              updateNodeProps(selectedNode.id, { oletType: e.target.value })
+                            }
+                            className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                          >
+                            {OLET_TYPES.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <p className="font-mono text-[11px] text-on-surface-variant bg-surface-container-low border border-outline rounded-xs px-sm py-xs">
+                          Auto-BOM: {selectedNode.sizeOption || `${selectedNode.nominalSize}"`}{' '}
+                          {normalizeOletType(selectedNode.oletType)}, Nipple, 1&quot; &amp; 2&quot;{' '}
+                          {selectedNode.ansiClass || '150#'} Flanges, 2&quot; 90° Elbow
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -957,74 +1096,193 @@ export default function RightSidebar({ physics }) {
                     />
                   </label>
 
-                  {/* Component Size Selector */}
-                  {COMPONENT_SIZE_OPTIONS[selectedNode.type]?.length > 0 && (
-                    <label className="flex flex-col gap-xs">
-                      <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                        Component Size
-                      </span>
-                      <select
-                        aria-label="Selected component size"
-                        value={
-                          selectedNode.sizeOption ||
-                          (selectedNode.type === 'pg' && selectedNode.maxScale
-                            ? `${selectedNode.maxScale} psig`
-                            : `${selectedNode.nominalSize}"`)
-                        }
-                        onChange={(e) => {
-                          const opts = COMPONENT_SIZE_OPTIONS[selectedNode.type] || [];
-                          const chosen = opts.find((o) => o.value === e.target.value);
-                          if (!chosen) return;
-                          const patch = {
-                            nominalSize: chosen.nominalSize,
-                            sizeOption: chosen.value,
-                          };
-                          if (chosen.gSize) patch.gSize = chosen.gSize;
-                          if (chosen.maxScale) patch.maxScale = chosen.maxScale;
-                          if (selectedNode.type === 'reducer' || selectedNode.type === 'expander') {
-                            patch.label = chosen.value;
-                          } else if (selectedNode.type === 'tm') {
-                            patch.label = chosen.label;
-                          } else if (selectedNode.type === 'drs' || selectedNode.type === 'outlet') {
-                            patch.sublabel = chosen.sublabel;
-                          } else if (
-                            selectedNode.type === 'purging_point' ||
-                            selectedNode.type === 'offtake_point'
-                          ) {
-                            const ansi = selectedNode.ansiClass || '150#';
-                            patch.label = chosen.label;
-                            patch.sublabel = `${chosen.value} ${ansi} ${
-                              selectedNode.type === 'purging_point'
-                                ? 'Purging Point'
-                                : 'Offtake Point'
-                            }`;
-                          } else if (
-                            selectedNode.type === 'bv' ||
-                            selectedNode.type === 'ssv' ||
-                            selectedNode.type === 'reg' ||
-                            selectedNode.type === 'rv' ||
-                            selectedNode.type === 'ij' ||
-                            selectedNode.type === 'dgf'
-                          ) {
-                            patch.label = chosen.label;
-                            patch.sublabel = chosen.sublabel;
+                  {/* Component Size Selector (non-PG components) */}
+                  {selectedNode.type !== 'pg' &&
+                    COMPONENT_SIZE_OPTIONS[selectedNode.type]?.length > 0 && (
+                      <label className="flex flex-col gap-xs">
+                        <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                          Component Size
+                        </span>
+                        <select
+                          aria-label="Selected component size"
+                          value={
+                            selectedNode.sizeOption || `${selectedNode.nominalSize}"`
                           }
-                          updateNodeProps(selectedNode.id, patch);
-                        }}
-                        className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
-                      >
-                        {COMPONENT_SIZE_OPTIONS[selectedNode.type].map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.value}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
+                          onChange={(e) => {
+                            const opts = COMPONENT_SIZE_OPTIONS[selectedNode.type] || [];
+                            const chosen = opts.find((o) => o.value === e.target.value);
+                            if (!chosen) return;
+                            const patch = {
+                              nominalSize: chosen.nominalSize,
+                              sizeOption: chosen.value,
+                            };
+                            if (chosen.gSize) patch.gSize = chosen.gSize;
+                            if (chosen.maxScale) patch.maxScale = chosen.maxScale;
+                            if (
+                              selectedNode.type === 'reducer' ||
+                              selectedNode.type === 'expander'
+                            ) {
+                              patch.label = chosen.value;
+                            } else if (selectedNode.type === 'tm') {
+                              patch.label = chosen.label;
+                            } else if (
+                              selectedNode.type === 'drs' ||
+                              selectedNode.type === 'outlet'
+                            ) {
+                              patch.sublabel = chosen.sublabel;
+                            } else if (
+                              selectedNode.type === 'purging_point' ||
+                              selectedNode.type === 'offtake_point'
+                            ) {
+                              const ansi = selectedNode.ansiClass || '150#';
+                              patch.label = chosen.label;
+                              patch.sublabel = `${chosen.value} ${ansi} ${
+                                selectedNode.type === 'purging_point'
+                                  ? 'Purging Point'
+                                  : 'Offtake Point'
+                              }`;
+                            } else if (
+                              selectedNode.type === 'bv' ||
+                              selectedNode.type === 'fs' ||
+                              selectedNode.type === 'ssv' ||
+                              selectedNode.type === 'reg' ||
+                              selectedNode.type === 'rv' ||
+                              selectedNode.type === 'ij' ||
+                              selectedNode.type === 'dgf'
+                            ) {
+                              patch.label = chosen.label;
+                              patch.sublabel = chosen.sublabel;
+                            }
+                            updateNodeProps(selectedNode.id, patch);
+                          }}
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                        >
+                          {COMPONENT_SIZE_OPTIONS[selectedNode.type].map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.value}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                  {/* Pressure Gauge (PG) Specific Controls: Size, OLET, Host Pipe Dia & Dial Range */}
+                  {selectedNode.type === 'pg' && (() => {
+                    const pgSize = normalizePgSize(selectedNode);
+                    const pgOlet = normalizeOletType(selectedNode.oletType);
+                    const autoHostDia = detectHostPipeDiaForPg(
+                      { ...selectedNode, hostPipeDia: null },
+                      sim.edges,
+                      nodeMap
+                    );
+                    const effectiveHostDia = selectedNode.hostPipeDia || autoHostDia;
+
+                    return (
+                      <div className="flex flex-col gap-sm">
+                        <div className="grid grid-cols-2 gap-xs">
+                          <label className="flex flex-col gap-xs">
+                            <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                              PG Size
+                            </span>
+                            <select
+                              aria-label="Pressure gauge size"
+                              value={pgSize}
+                              onChange={(e) =>
+                                updateNodeProps(selectedNode.id, {
+                                  pgSize: e.target.value,
+                                  sizeOption: e.target.value,
+                                  label: `PG (${e.target.value})`,
+                                })
+                              }
+                              className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                            >
+                              {SMALL_BRANCH_SIZES.map((sz) => (
+                                <option key={sz} value={sz}>
+                                  {sz}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="flex flex-col gap-xs">
+                            <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                              OLET Type
+                            </span>
+                            <select
+                              aria-label="Pressure gauge OLET type"
+                              value={pgOlet}
+                              onChange={(e) =>
+                                updateNodeProps(selectedNode.id, {
+                                  oletType: e.target.value,
+                                })
+                              }
+                              className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                            >
+                              {OLET_TYPES.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                  {o.value}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                            Host Pipe Diameter
+                          </span>
+                          <select
+                            aria-label="Host pipe diameter"
+                            value={selectedNode.hostPipeDia || '__auto__'}
+                            onChange={(e) =>
+                              updateNodeProps(selectedNode.id, {
+                                hostPipeDia:
+                                  e.target.value === '__auto__' ? null : e.target.value,
+                              })
+                            }
+                            className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                          >
+                            <option value="__auto__">Auto ({autoHostDia})</option>
+                            {HOST_PIPE_DIAS.map((dia) => (
+                              <option key={dia} value={dia}>
+                                {dia}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-xs">
+                          <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                            Dial Scale Range
+                          </span>
+                          <select
+                            aria-label="Pressure gauge scale range"
+                            value={Number(selectedNode.maxScale) || 100}
+                            onChange={(e) =>
+                              updateNodeProps(selectedNode.id, {
+                                maxScale: Number(e.target.value),
+                              })
+                            }
+                            className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                          >
+                            {PG_SCALE_OPTIONS.map((sc) => (
+                              <option key={sc} value={sc}>
+                                0–{sc} psig
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <p className="font-mono text-[11px] text-on-surface-variant bg-surface-container-low border border-outline rounded-xs px-sm py-xs">
+                          Auto-BOM: {pgSize} x {effectiveHostDia} {pgOlet} &amp; Nipple
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {/* ANSI Class Rating Selector for all physical flanged components */}
                   {!isBranchValveNode &&
-                    ['ij', 'bv', 'dgf', 'ssv', 'reg', 'rv', 'tm'].includes(
+                    ['ij', 'bv', 'fs', 'dgf', 'ssv', 'reg', 'rv', 'tm'].includes(
                       selectedNode.type
                     ) && (
                       <label className="flex flex-col gap-xs">
@@ -1049,6 +1307,38 @@ export default function RightSidebar({ physics }) {
                         </select>
                       </label>
                     )}
+
+                  {/* Flanged vs. Non-Flanged Toggle for BV, FS, DGF, Turbine Meter */}
+                  {FLANGEABLE_NODE_TYPES.has(selectedNode.type) && (() => {
+                    const withFlange = selectedNode.withFlange !== false;
+                    const compSize =
+                      selectedNode.sizeOption || `${selectedNode.nominalSize || 4}"`;
+                    const compAnsi = selectedNode.ansiClass || '150#';
+                    return (
+                      <div className="bg-surface-container-low border border-outline rounded-xs p-sm flex flex-col gap-1">
+                        <label className="inline-flex items-center gap-sm cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={withFlange}
+                            onChange={(e) =>
+                              updateNodeProps(selectedNode.id, {
+                                withFlange: e.target.checked,
+                              })
+                            }
+                            className="rounded-xs border-outline text-primary focus:ring-0"
+                          />
+                          <span className="font-label text-label-md text-on-surface">
+                            With Flange
+                          </span>
+                        </label>
+                        <span className="font-mono text-[11px] text-on-surface-variant pl-6">
+                          {withFlange
+                            ? `Adds 2× ${compSize} ${compAnsi} RF Flanges to BOM`
+                            : 'Without Flange (Welded / Threaded) — 0 flanges'}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {/* Rotation / Flip Controls (turns Reducer <-> Expander & fits vertical lines) */}
                   <div className="flex flex-col gap-xs">
@@ -1174,12 +1464,19 @@ export default function RightSidebar({ physics }) {
                         className="w-full text-left p-sm flex items-start justify-between gap-sm hover:bg-primary-container/50 transition-colors"
                       >
                         <div className="min-w-0">
-                          <p className="font-body text-body-sm text-on-surface">
-                            <span className="font-mono text-on-surface-variant mr-xs">
-                              {item.itemNo}
-                            </span>
-                            {item.name}
-                          </p>
+                          <div className="flex items-center gap-xs flex-wrap">
+                            <p className="font-body text-body-sm text-on-surface">
+                              <span className="font-mono text-on-surface-variant mr-xs">
+                                {item.itemNo}
+                              </span>
+                              {item.name}
+                            </p>
+                            {item.isAuto && (
+                              <span className="px-1.5 py-0.5 rounded-xs bg-surface-container border border-outline font-mono text-[10px] leading-none text-on-surface-variant shrink-0">
+                                Auto
+                              </span>
+                            )}
+                          </div>
                           <p className="font-mono text-mono-sm text-on-surface-variant">
                             {item.spec}
                           </p>

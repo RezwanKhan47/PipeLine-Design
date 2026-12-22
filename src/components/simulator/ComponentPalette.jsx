@@ -86,13 +86,11 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: `${s}" RV`,
     sublabel: `${s}" Relief Valve`,
   })),
-  pg: [30, 60, 100, 150, 300].map((p) => ({
-    value: `${p} psig`,
-    nominalSize: 4,
-    maxScale: p,
-    label: `PG (${p})`,
-    sublabel: `0–${p} psig Gauge`,
-  })),
+  pg: [
+    { value: '1/2"', pgSize: '1/2"', nominalSize: 0.5, maxScale: 100, label: 'PG (1/2")', sublabel: '1/2" 0–100 psig Gauge' },
+    { value: '3/4"', pgSize: '3/4"', nominalSize: 0.75, maxScale: 100, label: 'PG (3/4")', sublabel: '3/4" 0–100 psig Gauge' },
+    { value: '1"', pgSize: '1"', nominalSize: 1, maxScale: 100, label: 'PG (1")', sublabel: '1" 0–100 psig Gauge' },
+  ],
   tm: [2, 3, 4, 6, 8, 10, 12].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
@@ -329,9 +327,9 @@ export const PALETTE_GROUPS = [
       {
         type: 'pg',
         name: 'Pressure Gauge (PG)',
-        defaultLabel: 'PG (100)',
-        defaultSublabel: '0–100 psig Gauge',
-        defaultSize: '100 psig',
+        defaultLabel: 'PG (1/2")',
+        defaultSublabel: '1/2" 0–100 psig Gauge',
+        defaultSize: '1/2"',
         defaultZone: 'regulated',
         icon: (
           <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
@@ -386,6 +384,9 @@ export default function ComponentPalette() {
   const addNodeFromPalette = useCmsStore((s) => s.addNodeFromPalette);
   const sensingDrawMode = useCmsStore((s) => s.sensingDrawMode);
   const setSensingDrawMode = useCmsStore((s) => s.setSensingDrawMode);
+  const defaultSensingSize = useCmsStore((s) => s.defaultSensingSize || '1/2"');
+  const defaultSensingOlet = useCmsStore((s) => s.defaultSensingOlet || 'TOL');
+  const setDefaultSensingConfig = useCmsStore((s) => s.setDefaultSensingConfig);
   const sensingLineFactor = useCmsStore(
     (s) => s.calcResults?.regulatorSizing?.sensingLineFactor || 10
   );
@@ -466,32 +467,70 @@ export default function ComponentPalette() {
               {visibleItems.map((item) => {
                 if (item.isTool) {
                   return (
-                    <button
+                    <div
                       key={item.name}
-                      type="button"
-                      onClick={() => setSensingDrawMode(!sensingDrawMode)}
-                      title="Click any pipe to tap, click to add bends, then click an SSV or Regulator sensing port (Shortcut: S)"
-                      className={`w-full text-left border rounded-sm p-sm flex items-center justify-between gap-sm transition-colors ${
+                      className={`w-full border rounded-sm p-sm flex flex-col gap-xs transition-colors ${
                         sensingDrawMode
                           ? 'bg-tertiary-container border-tertiary text-on-tertiary-container'
                           : 'bg-surface border-outline hover:border-tertiary hover:bg-tertiary-container/40 text-on-surface'
                       }`}
                     >
-                      <div className="flex items-center gap-sm min-w-0">
-                        {item.icon}
-                        <div className="flex flex-col min-w-0">
-                          <span className="font-label text-label-md truncate">
-                            {`${sensingLineFactor}D Sensing Line`}
-                          </span>
-                          <span className="font-body text-[11px] text-on-surface-variant truncate">
-                            {sensingDrawMode ? 'Drawing — Click Pipe' : 'Tap pipe → SSV / Reg'}
-                          </span>
+                      <button
+                        type="button"
+                        onClick={() => setSensingDrawMode(!sensingDrawMode)}
+                        title="Click any pipe to tap, click to add bends, then click an SSV or Regulator sensing port (Shortcut: S)"
+                        className="w-full text-left flex items-center justify-between gap-sm"
+                      >
+                        <div className="flex items-center gap-sm min-w-0">
+                          {item.icon}
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-label text-label-md truncate">
+                              {`${sensingLineFactor}D Sensing Line`}
+                            </span>
+                            <span className="font-body text-[11px] text-on-surface-variant truncate">
+                              {sensingDrawMode ? 'Drawing — Click Pipe' : 'Tap pipe → SSV / Reg'}
+                            </span>
+                          </div>
                         </div>
+                        <kbd className="px-1.5 py-0.5 rounded-xs border border-outline bg-surface-container font-mono text-[10px] text-on-surface-variant shrink-0">
+                          {item.shortcut}
+                        </kbd>
+                      </button>
+                      <div
+                        className="flex items-center justify-between gap-xs pl-8 pt-xs border-t border-outline/60"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <select
+                          aria-label="Default sensing line size"
+                          value={defaultSensingSize}
+                          onChange={(e) =>
+                            setDefaultSensingConfig({ sensingSize: e.target.value })
+                          }
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2 pr-7 py-0.5 font-mono text-[11px] text-on-surface focus:border-primary focus:ring-0"
+                        >
+                          {['1/2"', '3/4"', '1"'].map((sz) => (
+                            <option key={sz} value={sz}>
+                              {sz}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Default sensing line OLET"
+                          value={defaultSensingOlet}
+                          onChange={(e) =>
+                            setDefaultSensingConfig({ oletType: e.target.value })
+                          }
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2 pr-7 py-0.5 font-mono text-[11px] text-on-surface focus:border-primary focus:ring-0"
+                        >
+                          {['TOL', 'WOL', 'SOL'].map((ol) => (
+                            <option key={ol} value={ol}>
+                              {ol}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                      <kbd className="px-1.5 py-0.5 rounded-xs border border-outline bg-surface-container font-mono text-[10px] text-on-surface-variant shrink-0">
-                        {item.shortcut}
-                      </kbd>
-                    </button>
+                    </div>
                   );
                 }
 
