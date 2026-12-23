@@ -137,6 +137,32 @@
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4 2 L4 19 L9 14.5 L12.5 21 L15 19.7 L11.5 13.5 L18 13.5 Z' fill='%23FFFFFF' stroke='%230F172A' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 4 2, pointer;
 }
 
+/* Miro-style Alt+Hover copy cursor feedback */
+.canvas-cursor-copy,
+.canvas-cursor-copy .pid-node-interactive {
+  cursor: copy !important;
+}
+
+/* Clean thin independent sidebar scrollbars */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-outline-variant) transparent;
+}
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: var(--color-outline-variant);
+  border-radius: 9999px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-muted);
+}
+
 @keyframes flowDash {
   to {
     stroke-dashoffset: -24;

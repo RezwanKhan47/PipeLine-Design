@@ -252,7 +252,8 @@ export function calculateMeterSizing(
   meterRuns = [],
   constants,
   reqPressurePsig,
-  meterFamily = 'turbine'
+  meterFamily = 'turbine',
+  outletHeaderNominalSize = null
 ) {
   const basePsia = 14.73;
 
@@ -312,12 +313,24 @@ export function calculateMeterSizing(
       pfSource = 'auto';
     }
 
-    // Dependent meter equations (unchanged math, driven by flexible PF)
+    // Dependent meter equations (unchanged math, driven by flexible PF + multi-size choice)
     const equivalentLineFlow = stdFlow / pressureFactor;
     const recommendedCapacity = equivalentLineFlow / loadFactor;
-    const selectedMeter = selectMeterForCapacity(recommendedCapacity, meterFamily);
-    const beforeInches = Math.round(selectedMeter.straightBeforeD * selectedMeter.nominalSize);
-    const afterInches = Math.round(selectedMeter.straightAfterD * selectedMeter.nominalSize);
+    const preferredSize = run.selectedMeterPipeSize ?? run.selectedMeterSize ?? null;
+    const selectedMeter = selectMeterForCapacity(
+      recommendedCapacity,
+      meterFamily,
+      preferredSize
+    );
+    const selectedPipeSize = selectedMeter.nominalSize;
+    const availableSizes = selectedMeter.availableSizes || [selectedPipeSize];
+    const headerMatchSize =
+      outletHeaderNominalSize != null &&
+      availableSizes.includes(Number(outletHeaderNominalSize))
+        ? Number(outletHeaderNominalSize)
+        : null;
+    const before3DInch = Math.round(selectedMeter.straightBeforeD * selectedPipeSize);
+    const after5DInch = Math.round(selectedMeter.straightAfterD * selectedPipeSize);
     const meterLoadPct =
       selectedMeter.qMax > 0 ? (equivalentLineFlow / selectedMeter.qMax) * 100 : 0;
 
@@ -335,11 +348,22 @@ export function calculateMeterSizing(
       equivalentLineFlow: Number(equivalentLineFlow.toFixed(2)),
       recommendedCapacity: Number(recommendedCapacity.toFixed(2)),
       loadFactorPct,
+      rating: selectedMeter.rating || selectedMeter.gSize,
+      maxFlow: selectedMeter.maxFlow || selectedMeter.qMax,
+      ansiClass: selectedMeter.ansiClass,
+      availableSizes,
+      selectedPipeSize,
+      headerMatchSize,
+      before3DInch,
+      after5DInch,
+      isCustomSize: Boolean(selectedMeter.isCustomSize),
       selectedMeter,
-      beforeInches,
-      afterInches,
+      selectedMeterSize: selectedPipeSize,
+      outletHeaderNominalSize,
+      beforeInches: before3DInch,
+      afterInches: after5DInch,
       meterLoadPct: Number(meterLoadPct.toFixed(1)),
-      straightPipeSummary: `Before ${selectedMeter.straightBeforeD}D: ${beforeInches}" · After ${selectedMeter.straightAfterD}D: ${afterInches}"`,
+      straightPipeSummary: `Before ${selectedMeter.straightBeforeD}D: ${before3DInch}" · After ${selectedMeter.straightAfterD}D: ${after5DInch}"`,
     };
   });
 
@@ -394,7 +418,13 @@ export function runFullCalculation({
     regulatorBrand,
     regulatorModelId
   );
-  const meterSizing = calculateMeterSizing(meterRuns, constants, reqPressure, meterFamily);
+  const meterSizing = calculateMeterSizing(
+    meterRuns,
+    constants,
+    reqPressure,
+    meterFamily,
+    pipeSizing.outletPipe.nominal
+  );
 
   const warnings = [];
   if (Number(reqPressure) >= minOperatingPressurePsig) {

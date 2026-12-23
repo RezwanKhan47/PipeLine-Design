@@ -301,12 +301,13 @@ function renderCadNode(node, ctx) {
     case 'ssv': {
       const hasTopSensing = connected.has('sensingTop');
       const hasBottomSensing = connected.has('sensingBottom');
+      const withFlange = node.withFlange !== false;
       body = `
         <g${rotAttr}>
           <line x1="-18" y1="0" x2="-15" y2="0" stroke="#000000" stroke-width="1.25" />
           <line x1="15" y1="0" x2="18" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" stroke-width="1.35" />
-          ${pairedSsvIds.has(node.id) ? '' : '<line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" stroke-width="1.35" />'}
+          ${withFlange ? '<line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
+          ${withFlange && !pairedSsvIds.has(node.id) ? '<line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
           <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
           <polygon points="14,-8.5 0,0 14,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
           <line x1="0" y1="0" x2="0" y2="-28" stroke="#000000" stroke-width="1.1" />
@@ -328,12 +329,13 @@ function renderCadNode(node, ctx) {
       const pairedSsv = regPairedMap.get(node.id);
       const hasTopSensing = connected.has('sensingTop');
       const hasBottomSensing = connected.has('sensingBottom');
+      const withFlange = node.withFlange !== false;
       body = `
         <g${rotAttr}>
           <line x1="-22" y1="0" x2="-17" y2="0" stroke="#000000" stroke-width="1.25" />
           <line x1="17" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
-          ${pairedSsv ? '' : '<line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" stroke-width="1.35" />'}
-          <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" stroke-width="1.35" />
+          ${withFlange && !pairedSsv ? '<line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
+          ${withFlange ? '<line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
           <polygon points="-16,-8.5 0,0 -16,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
           <polygon points="16,-8.5 0,0 16,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
           <line x1="0" y1="0" x2="0" y2="-18" stroke="#000000" stroke-width="1.1" />
@@ -349,6 +351,35 @@ function renderCadNode(node, ctx) {
       } else {
         label = `<text x="0" y="-34" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} Regulator`)}</text>`;
       }
+      break;
+    }
+
+    case 'reg_ssv': {
+      const hasTopSensing = connected.has('sensingTop');
+      const hasBottomSensing = connected.has('sensingBottom');
+      const withFlange = node.withFlange !== false;
+      body = `
+        <g${rotAttr}>
+          <line x1="-34" y1="0" x2="-30" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="30" y1="0" x2="34" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${withFlange ? '<line x1="-31" y1="-10" x2="-31" y2="10" stroke="#000000" stroke-width="1.35" /><line x1="31" y1="-10" x2="31" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
+          <polygon points="-29,-8.5 -15,0 -29,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="-1,-8.5 -15,0 -1,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <line x1="-15" y1="0" x2="-15" y2="-28" stroke="#000000" stroke-width="1.1" />
+          <line x1="-19" y1="-10" x2="-11" y2="-13" stroke="#000000" stroke-width="0.95" />
+          <line x1="-19" y1="-14.5" x2="-11" y2="-17.5" stroke="#000000" stroke-width="0.95" />
+          <line x1="-19" y1="-19" x2="-11" y2="-22" stroke="#000000" stroke-width="0.95" />
+          <rect x="-23" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" stroke-width="1.1" />
+          <polygon points="1,-8.5 15,0 1,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="29,-8.5 15,0 29,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <line x1="15" y1="0" x2="15" y2="-18" stroke="#000000" stroke-width="1.1" />
+          <path d="M 4 -18 A 11 11 0 0 1 26 -18 Z" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
+          ${hasTopSensing ? '<line x1="-15" y1="-33" x2="-15" y2="-42" stroke="#000000" stroke-width="0.9" /><line x1="15" y1="-29" x2="15" y2="-42" stroke="#000000" stroke-width="0.9" /><line x1="-15" y1="-42" x2="15" y2="-42" stroke="#000000" stroke-width="0.9" />' : ''}
+          ${hasBottomSensing ? '<line x1="-15" y1="0" x2="-15" y2="16" stroke="#000000" stroke-width="0.9" /><line x1="15" y1="0" x2="15" y2="16" stroke="#000000" stroke-width="0.9" /><line x1="-15" y1="16" x2="15" y2="16" stroke="#000000" stroke-width="0.9" />' : ''}
+        </g>`;
+      label = `
+        <text x="0" y="-47" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} Regulator`)}</text>
+        <text x="0" y="-37" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">with SSV</text>`;
       break;
     }
 

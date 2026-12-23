@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 import PrintPidSheet from './PrintPidSheet';
 import {
-  buildOfficialBomColumns,
+  aggregateCanvasBom,
+  buildBalancedPage1BomLayout,
+  resolveActiveSelectedBomKeySet,
+} from '../../engine/canvasBomAggregator';
+import {
   exportPdfSheetFromElement,
   getDefaultDrawingNo,
   getDefaultRevDate,
@@ -29,6 +33,11 @@ export default function PdfMetadataModal() {
   const edges = useCmsStore((s) => s.sim.edges);
   const savedMetadata = useCmsStore((s) => s.pdfMetadata);
   const updatePdfMetadata = useCmsStore((s) => s.updatePdfMetadata);
+  const pdfSelectedBomKeys = useCmsStore((s) => s.pdfSelectedBomKeys);
+  const includeFullBomPage = useCmsStore((s) => s.includeFullBomPage);
+  const setIncludeFullBomPage = useCmsStore((s) => s.setIncludeFullBomPage);
+  const setActiveTab = useCmsStore((s) => s.setActiveTab);
+  const setSimField = useCmsStore((s) => s.setSimField);
 
   const [showPreview, setShowPreview] = useState(false);
   const [draft, setDraft] = useState(() =>
@@ -69,9 +78,20 @@ export default function PdfMetadataModal() {
 
   const sensingLineFactor = calcResults?.regulatorSizing?.sensingLineFactor || 10;
   const sensingLineInches = calcResults?.regulatorSizing?.sensingLineInches || 60;
-  const bomStats = useMemo(
-    () => buildOfficialBomColumns(nodes, edges, sensingLineFactor, sensingLineInches),
+
+  const canvasBom = useMemo(
+    () => aggregateCanvasBom(nodes, edges, sensingLineFactor, sensingLineInches),
     [nodes, edges, sensingLineFactor, sensingLineInches]
+  );
+
+  const selectedBomKeySet = useMemo(
+    () => resolveActiveSelectedBomKeySet(canvasBom.items, pdfSelectedBomKeys),
+    [canvasBom.items, pdfSelectedBomKeys]
+  );
+
+  const page1Layout = useMemo(
+    () => buildBalancedPage1BomLayout(canvasBom.items, selectedBomKeySet),
+    [canvasBom.items, selectedBomKeySet]
   );
 
   const previewCss = useMemo(
@@ -85,9 +105,17 @@ export default function PdfMetadataModal() {
     setDraft((prev) => ({ ...prev, [key]: value }));
   };
 
+  const handleEditSelection = () => {
+    closePdfModal();
+    setActiveTab('simulator');
+    setSimField({ activeRightTab: 'materials' });
+  };
+
   const handleGeneratePdf = () => {
     updatePdfMetadata(draft);
-    const bomSummary = `${bomStats.totalGroups} BOM Groups · ${bomStats.totalQty} Total Qty`;
+    const bomSummary = `Page 1: ${page1Layout.selectedCount}/${canvasBom.uniqueCount} Major${
+      includeFullBomPage ? ` · Page 2: All ${canvasBom.uniqueCount} Items` : ''
+    }`;
     exportPdfSheetFromElement(sheetRef.current, {
       title: draft.customerName || projectTitle || 'Official CMS P&ID',
       paperSize: draft.paperSize || 'A4',
@@ -95,6 +123,11 @@ export default function PdfMetadataModal() {
     });
     closePdfModal();
   };
+
+  const isExportBlocked =
+    canvasBom.uniqueCount > 0 &&
+    page1Layout.selectedCount === 0 &&
+    !includeFullBomPage;
 
   return (
     <div
@@ -163,55 +196,106 @@ export default function PdfMetadataModal() {
 
         {/* Modal Body */}
         <div className="p-lg overflow-y-auto flex flex-col gap-md">
-          {/* Live Canvas BOM Readiness Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-sm px-md py-sm rounded-sm bg-surface-container-low border border-outline">
-            <div className="flex items-center gap-sm">
-              <span className="material-symbols-outlined text-body-lg text-primary">
-                verified
-              </span>
-              <span className="font-body text-body-sm text-on-surface">
-                Live Canvas:{' '}
-                <strong className="font-mono">{nodes.length}</strong> components ·{' '}
-                <strong className="font-mono">{edges.length}</strong> lines ·{' '}
-                <strong className="font-mono">{bomStats.totalGroups}</strong> BOM groups
-              </span>
+          {/* Bill of Materials Output Control Card */}
+          <div className="rounded-sm bg-surface-container-low border border-outline p-md flex flex-col gap-sm">
+            <div className="flex flex-wrap items-center justify-between gap-sm">
+              <div className="flex items-center gap-xs">
+                <span className="material-symbols-outlined text-body-lg text-primary">
+                  checklist
+                </span>
+                <span className="font-label text-label-md text-on-surface">
+                  Bill of Materials Output
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleEditSelection}
+                className="inline-flex items-center gap-xs px-sm py-0.5 rounded-xs border border-outline bg-surface hover:border-primary hover:bg-primary-container/50 font-label text-[11px] text-primary transition-colors"
+              >
+                <span className="material-symbols-outlined text-body-sm">edit</span>
+                Edit Selection
+              </button>
             </div>
-            {nodes.length === 0 && (
-              <span className="font-label text-label-sm text-tertiary">
-                Canvas is empty — BOM will be blank until components are placed
+
+            <div className="flex flex-wrap items-center justify-between gap-xs font-body text-body-sm text-on-surface">
+              <span>
+                Page 1 (Major Components):{' '}
+                <strong className="font-mono text-on-primary-container">
+                  {page1Layout.selectedCount} of {canvasBom.uniqueCount}
+                </strong>{' '}
+                items selected
               </span>
+              {canvasBom.uniqueCount > 0 && page1Layout.selectedCount > 0 && (
+                <span
+                  className={`px-2 py-0.5 rounded-full font-mono text-[11px] ${
+                    page1Layout.fitsCleanly
+                      ? 'bg-secondary-container text-on-secondary-container'
+                      : 'bg-tertiary-container text-on-tertiary-container'
+                  }`}
+                >
+                  {page1Layout.fitsCleanly
+                    ? 'Fits Page 1 cleanly'
+                    : 'Tight fit — consider fewer Page 1 items'}
+                </span>
+              )}
+            </div>
+
+            <label className="inline-flex items-center gap-sm cursor-pointer select-none pt-xs border-t border-outline/70">
+              <input
+                type="checkbox"
+                checked={includeFullBomPage}
+                onChange={(e) => setIncludeFullBomPage(e.target.checked)}
+                className="rounded-xs border-outline text-primary focus:ring-0"
+              />
+              <span className="font-body text-body-sm text-on-surface">
+                Include Page 2: Complete Bill of Materials (All{' '}
+                <strong className="font-mono">{canvasBom.uniqueCount}</strong> items)
+              </span>
+            </label>
+
+            {canvasBom.uniqueCount === 0 && (
+              <span className="font-label text-label-sm text-tertiary">
+                Canvas is empty — BOM will be blank until components are placed.
+              </span>
+            )}
+
+            {canvasBom.uniqueCount > 0 && page1Layout.selectedCount === 0 && (
+              <p
+                className={`font-body text-[11px] px-sm py-xs rounded-xs border ${
+                  includeFullBomPage
+                    ? 'bg-primary-container/40 border-primary/30 text-on-surface'
+                    : 'bg-error-container border-error text-on-error-container'
+                }`}
+              >
+                {includeFullBomPage
+                  ? 'Page 1 BOM box will show "See Complete Bill of Materials on Page 2."'
+                  : 'Select at least 1 Page 1 BOM item or enable Page 2 Complete BOM to export.'}
+              </p>
             )}
           </div>
 
           {/* Optional Live Scaled Monochrome CAD Sheet Preview */}
           {showPreview && (
-            <div className="border border-outline rounded-sm bg-slate-200 p-sm overflow-x-auto">
+            <div className="border border-outline rounded-sm bg-slate-200 p-sm overflow-x-auto max-h-[420px] overflow-y-auto">
               <div
                 style={{
                   width: '100%',
                   maxWidth: '940px',
                   margin: '0 auto',
-                  aspectRatio: '1169 / 827',
-                  position: 'relative',
-                  overflow: 'hidden',
-                  background: '#FFFFFF',
+                  transform: draft.paperSize === 'A3' ? 'scale(0.61)' : 'scale(0.84)',
+                  transformOrigin: 'top left',
                 }}
               >
-                <div
-                  style={{
-                    transform: draft.paperSize === 'A3' ? 'scale(0.61)' : 'scale(0.86)',
-                    transformOrigin: 'top left',
-                  }}
-                >
-                  <PrintPidSheet
-                    projectTitle={projectTitle}
-                    nodes={nodes}
-                    edges={edges}
-                    inputs={{ sourcePressure, reqPressure, constants }}
-                    calcResults={calcResults}
-                    metadata={draft}
-                  />
-                </div>
+                <PrintPidSheet
+                  projectTitle={projectTitle}
+                  nodes={nodes}
+                  edges={edges}
+                  inputs={{ sourcePressure, reqPressure, constants }}
+                  calcResults={calcResults}
+                  metadata={draft}
+                  selectedBomKeys={Array.from(selectedBomKeySet)}
+                  includeFullBomPage={includeFullBomPage}
+                />
               </div>
             </div>
           )}
@@ -431,8 +515,13 @@ export default function PdfMetadataModal() {
           <button
             id="btn-generate-official-pdf"
             type="button"
+            disabled={isExportBlocked}
             onClick={handleGeneratePdf}
-            className="inline-flex items-center gap-xs px-lg py-xs rounded-sm bg-primary text-on-primary hover:bg-on-primary-container font-label text-label-md transition-colors"
+            className={`inline-flex items-center gap-xs px-lg py-xs rounded-sm font-label text-label-md transition-colors ${
+              isExportBlocked
+                ? 'bg-surface-container text-muted border border-outline cursor-not-allowed'
+                : 'bg-primary text-on-primary hover:bg-on-primary-container'
+            }`}
           >
             <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
               picture_as_pdf
@@ -461,6 +550,8 @@ export default function PdfMetadataModal() {
           inputs={{ sourcePressure, reqPressure, constants }}
           calcResults={calcResults}
           metadata={draft}
+          selectedBomKeys={Array.from(selectedBomKeySet)}
+          includeFullBomPage={includeFullBomPage}
         />
       </div>
     </div>

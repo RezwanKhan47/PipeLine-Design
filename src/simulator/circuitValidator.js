@@ -20,7 +20,7 @@ export function validateCircuit(
   const outlets = nodes.filter((n) => n.type === 'outlet');
   const offtakes = nodes.filter((n) => n.type === 'offtake_point');
   const openPurges = nodes.filter((n) => n.type === 'purging_point' && n.isOpen);
-  const regulators = nodes.filter((n) => n.type === 'reg');
+  const regulators = nodes.filter((n) => n.type === 'reg' || n.type === 'reg_ssv');
 
   // Check 1: At least one Inlet Gas Source
   if (sources.length === 0) {

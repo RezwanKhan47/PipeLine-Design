@@ -3,10 +3,13 @@ import { useCmsStore } from '../../store/useCmsStore';
 import { COMPONENT_SIZE_OPTIONS } from './ComponentPalette';
 import {
   aggregateCanvasBom,
+  buildBalancedPage1BomLayout,
   detectHostPipeDiaForPg,
   detectHostPipeDiaForSensing,
+  getMajorOnlyBomKeys,
   normalizeOletType,
   normalizePgSize,
+  resolveActiveSelectedBomKeySet,
 } from '../../engine/canvasBomAggregator';
 import { exportCanvasBomToExcel } from '../../simulator/exporters';
 
@@ -19,7 +22,16 @@ const OLET_TYPES = [
 const HOST_PIPE_DIAS = ['1"', '1.5"', '2"', '3"', '4"', '6"', '8"', '10"', '12"'];
 const SMALL_BRANCH_SIZES = ['1/2"', '3/4"', '1"'];
 const PG_SCALE_OPTIONS = [30, 60, 100, 150, 300];
-const FLANGEABLE_NODE_TYPES = new Set(['bv', 'fs', 'dgf', 'tm', 'meter']);
+const FLANGEABLE_NODE_TYPES = new Set([
+  'bv',
+  'fs',
+  'dgf',
+  'tm',
+  'meter',
+  'reg_ssv',
+  'ssv',
+  'reg',
+]);
 
 const NODE_TYPE_META = {
   drs: { icon: 'gas_meter', subtitle: 'Inlet Gas Source' },
@@ -32,6 +44,7 @@ const NODE_TYPE_META = {
   expander: { icon: 'expand', subtitle: 'Reducer / Expander (Rotatable)' },
   ssv: { icon: 'security', subtitle: 'Overpressure Safety Shut-off' },
   reg: { icon: 'tune', subtitle: 'Active Pressure Control' },
+  reg_ssv: { icon: 'shield', subtitle: 'Combined Pilot Regulator + SSV' },
   rv: { icon: 'air', subtitle: 'Token Overpressure Relief' },
   tee: { icon: 'call_split', subtitle: 'Header Distribution Manifold' },
   tm: { icon: 'cyclone', subtitle: 'Turbine Meter with EVC' },
@@ -53,10 +66,23 @@ export default function RightSidebar({ physics }) {
     (s) => s.calcResults?.regulatorSizing?.sensingLineInches || 60
   );
   const flashBomHighlight = useCmsStore((s) => s.flashBomHighlight);
+  const pdfSelectedBomKeys = useCmsStore((s) => s.pdfSelectedBomKeys);
+  const togglePdfBomKey = useCmsStore((s) => s.togglePdfBomKey);
+  const setPdfBomKeys = useCmsStore((s) => s.setPdfBomKeys);
 
   const canvasBom = useMemo(
     () => aggregateCanvasBom(sim.nodes, sim.edges, sensingLineFactor, sensingLineInches),
     [sim.nodes, sim.edges, sensingLineFactor, sensingLineInches]
+  );
+
+  const selectedBomKeySet = useMemo(
+    () => resolveActiveSelectedBomKeySet(canvasBom.items, pdfSelectedBomKeys),
+    [canvasBom.items, pdfSelectedBomKeys]
+  );
+
+  const page1Fit = useMemo(
+    () => buildBalancedPage1BomLayout(canvasBom.items, selectedBomKeySet),
+    [canvasBom.items, selectedBomKeySet]
   );
 
   const nodeMap = useMemo(
@@ -77,6 +103,7 @@ export default function RightSidebar({ physics }) {
   const moveNodes = useCmsStore((s) => s.moveNodes);
   const deleteNode = useCmsStore((s) => s.deleteNode);
   const deleteNodes = useCmsStore((s) => s.deleteNodes);
+  const duplicateSelection = useCmsStore((s) => s.duplicateSelection);
   const updateEdge = useCmsStore((s) => s.updateEdge);
   const resetEdgeRoute = useCmsStore((s) => s.resetEdgeRoute);
   const deleteEdge = useCmsStore((s) => s.deleteEdge);
@@ -216,7 +243,7 @@ export default function RightSidebar({ physics }) {
   return (
     <aside
       style={{ width: '280px' }}
-      className="shrink-0 bg-surface border-l border-outline flex flex-col justify-between"
+      className="h-full shrink-0 bg-surface border-l border-outline flex flex-col justify-between overflow-hidden"
     >
       {/* Right Sidebar Tab Switcher */}
       <div className="p-sm border-b border-outline bg-surface-container-low shrink-0">
@@ -266,7 +293,7 @@ export default function RightSidebar({ physics }) {
           {selectedEdge ? (
             /* Wire Properties Inspector */
             <>
-              <div className="p-lg flex flex-col gap-lg overflow-y-auto">
+              <div className="p-lg flex flex-col gap-lg flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scrollbar">
                 <div className="flex items-start gap-sm border-b border-outline pb-md">
                   <div className="w-9 h-9 rounded-sm bg-primary-container border border-outline flex items-center justify-center text-on-primary-container shrink-0">
                     <span className="material-symbols-outlined text-headline-md">
@@ -584,7 +611,7 @@ export default function RightSidebar({ physics }) {
             </>
           ) : isMultiSelect ? (
             <>
-              <div className="p-lg flex flex-col gap-lg overflow-y-auto">
+              <div className="p-lg flex flex-col gap-lg flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scrollbar">
                 <div className="flex items-center gap-sm border-b border-outline pb-md">
                   <div className="w-9 h-9 rounded-sm bg-primary-container border border-outline flex items-center justify-center text-on-primary-container shrink-0">
                     <span className="material-symbols-outlined text-headline-md">
@@ -596,7 +623,7 @@ export default function RightSidebar({ physics }) {
                       {selectedNodesList.length} Components Selected
                     </h2>
                     <span className="font-body text-body-sm text-on-surface-variant">
-                      Drag any selected item to move all together
+                      Drag to move together, or Alt+Drag to duplicate
                     </span>
                   </div>
                 </div>
@@ -683,7 +710,22 @@ export default function RightSidebar({ physics }) {
                 </div>
               </div>
 
-              <div className="p-lg border-t border-outline">
+              <div className="p-lg border-t border-outline flex flex-col gap-xs shrink-0">
+                <button
+                  type="button"
+                  onClick={() => duplicateSelection(selectedIds, { x: 40, y: 40 })}
+                  className="w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded-sm bg-primary-container text-on-primary-container border border-primary/40 hover:bg-primary hover:text-on-primary transition-colors duration-state-change"
+                >
+                  <span
+                    className="material-symbols-outlined text-headline-md"
+                    aria-hidden="true"
+                  >
+                    content_copy
+                  </span>
+                  <span className="font-label text-label-md">
+                    Duplicate Selection ({selectedNodesList.length})
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => deleteNodes(selectedIds)}
@@ -703,7 +745,7 @@ export default function RightSidebar({ physics }) {
             </>
           ) : selectedNode ? (
             <>
-              <div className="p-lg flex flex-col gap-lg overflow-y-auto">
+              <div className="p-lg flex flex-col gap-lg flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scrollbar">
                 {/* Selected Component Header */}
                 <div className="flex items-start justify-between gap-sm border-b border-outline pb-md">
                   <div className="flex items-center gap-sm min-w-0">
@@ -969,6 +1011,113 @@ export default function RightSidebar({ physics }) {
                   </div>
                 )}
 
+                {/* Combined Regulator with SSV Dedicated Controls */}
+                {selectedNode.type === 'reg_ssv' && (() => {
+                  const nodeSetP =
+                    selectedNode.setpointPsig !== undefined
+                      ? Number(selectedNode.setpointPsig)
+                      : sim.setpoint;
+                  const nodeTripP =
+                    selectedNode.tripLimitPsig !== undefined
+                      ? Number(selectedNode.tripLimitPsig)
+                      : sim.tripLimit;
+                  const isNodeTripped =
+                    Boolean(selectedNode.ssvTripped) ||
+                    nodeSetP >= nodeTripP ||
+                    Boolean(nodeSt?.tripped);
+                  return (
+                    <div className="flex flex-col gap-md pt-sm border-t border-outline">
+                      <div className="flex items-center justify-between">
+                        <span className="font-label text-label-md text-on-surface">
+                          Unit SSV Interlock
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextTripped = !isNodeTripped;
+                            updateNodeProps(selectedNode.id, {
+                              ssvTripped: nextTripped,
+                              setpointPsig:
+                                !nextTripped && nodeSetP >= nodeTripP
+                                  ? Math.max(5, nodeTripP - 5)
+                                  : nodeSetP,
+                            });
+                          }}
+                          className={`px-md py-xs rounded-full font-label text-label-sm border border-outline transition-colors ${
+                            isNodeTripped
+                              ? 'bg-error-container text-on-error-container'
+                              : 'bg-secondary-container text-on-secondary-container'
+                          }`}
+                        >
+                          {isNodeTripped ? 'RESET SSV (TRIPPED)' : 'ARMED'}
+                        </button>
+                      </div>
+
+                      <label className="flex flex-col gap-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-label text-label-sm text-on-surface">
+                            Setpoint Pressure (psig)
+                          </span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="100"
+                            value={nodeSetP}
+                            onChange={(e) => {
+                              const val = Math.max(1, Number(e.target.value) || 0);
+                              updateNodeProps(selectedNode.id, { setpointPsig: val });
+                            }}
+                            className="w-16 bg-surface-container-low border border-outline rounded-xs px-xs py-0.5 font-mono text-mono-sm text-primary text-right tabular-nums focus:border-primary focus:ring-0"
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min="5"
+                          max="40"
+                          value={Math.min(40, Math.max(5, nodeSetP))}
+                          onChange={(e) =>
+                            updateNodeProps(selectedNode.id, {
+                              setpointPsig: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-primary"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-label text-label-sm text-on-surface">
+                            Overpressure Trip Limit (psig)
+                          </span>
+                          <input
+                            type="number"
+                            min="5"
+                            max="120"
+                            value={nodeTripP}
+                            onChange={(e) => {
+                              const val = Math.max(5, Number(e.target.value) || 0);
+                              updateNodeProps(selectedNode.id, { tripLimitPsig: val });
+                            }}
+                            className="w-16 bg-surface-container-low border border-outline rounded-xs px-xs py-0.5 font-mono text-mono-sm text-error text-right tabular-nums focus:border-primary focus:ring-0"
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min="10"
+                          max="60"
+                          value={Math.min(60, Math.max(10, nodeTripP))}
+                          onChange={(e) =>
+                            updateNodeProps(selectedNode.id, {
+                              tripLimitPsig: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-error"
+                        />
+                      </label>
+                    </div>
+                  );
+                })()}
+
                 {/* Context-Specific Selected Valve Control */}
                 {selectedNode.type === 'bv' && selectedNode.id !== 'bv-1' && (
                   <div className="bg-primary-container/60 border border-outline rounded-sm p-sm flex items-center justify-between">
@@ -1146,6 +1295,7 @@ export default function RightSidebar({ physics }) {
                               selectedNode.type === 'fs' ||
                               selectedNode.type === 'ssv' ||
                               selectedNode.type === 'reg' ||
+                              selectedNode.type === 'reg_ssv' ||
                               selectedNode.type === 'rv' ||
                               selectedNode.type === 'ij' ||
                               selectedNode.type === 'dgf'
@@ -1282,7 +1432,7 @@ export default function RightSidebar({ physics }) {
 
                   {/* ANSI Class Rating Selector for all physical flanged components */}
                   {!isBranchValveNode &&
-                    ['ij', 'bv', 'fs', 'dgf', 'ssv', 'reg', 'rv', 'tm'].includes(
+                    ['ij', 'bv', 'fs', 'dgf', 'ssv', 'reg', 'reg_ssv', 'rv', 'tm'].includes(
                       selectedNode.type
                     ) && (
                       <label className="flex flex-col gap-xs">
@@ -1308,7 +1458,37 @@ export default function RightSidebar({ physics }) {
                       </label>
                     )}
 
-                  {/* Flanged vs. Non-Flanged Toggle for BV, FS, DGF, Turbine Meter */}
+                  {/* Relief Valve (RV) OLET Type Selector & Auto-BOM Summary */}
+                  {selectedNode.type === 'rv' && (
+                    <div className="flex flex-col gap-xs">
+                      <label className="flex flex-col gap-xs">
+                        <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                          OLET Type
+                        </span>
+                        <select
+                          aria-label="Relief valve OLET type"
+                          value={normalizeOletType(selectedNode.oletType)}
+                          onChange={(e) =>
+                            updateNodeProps(selectedNode.id, { oletType: e.target.value })
+                          }
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                        >
+                          {OLET_TYPES.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="font-mono text-[11px] text-on-surface-variant bg-surface-container-low border border-outline rounded-xs px-sm py-xs">
+                        Auto-BOM: {selectedNode.sizeOption || `${selectedNode.nominalSize || 1}"`}{' '}
+                        {normalizeOletType(selectedNode.oletType)}, Nipple, 1&quot; &amp; 2&quot;{' '}
+                        {selectedNode.ansiClass || '150#'} Flanges, 2&quot; 90° Elbow
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Flanged vs. Non-Flanged Toggle for BV, FS, DGF, Turbine Meter, SSV, Pilot Reg, Reg+SSV */}
                   {FLANGEABLE_NODE_TYPES.has(selectedNode.type) && (() => {
                     const withFlange = selectedNode.withFlange !== false;
                     const compSize =
@@ -1387,22 +1567,34 @@ export default function RightSidebar({ physics }) {
                 </div>
               </div>
 
-              {/* Bottom Destructive Action */}
-              <div className="p-lg border-t border-outline">
+              {/* Bottom Duplicate & Delete Actions */}
+              <div className="p-lg border-t border-outline grid grid-cols-2 gap-xs shrink-0">
+                <button
+                  type="button"
+                  onClick={() => duplicateSelection([selectedNode.id], { x: 40, y: 40 })}
+                  title="Duplicate component (Ctrl+D or Alt+Drag)"
+                  className="inline-flex items-center justify-center gap-xs px-sm py-sm rounded-sm bg-primary-container text-on-primary-container border border-primary/40 hover:bg-primary hover:text-on-primary transition-colors duration-state-change"
+                >
+                  <span
+                    className="material-symbols-outlined text-body-lg"
+                    aria-hidden="true"
+                  >
+                    content_copy
+                  </span>
+                  <span className="font-label text-label-sm">Duplicate</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => deleteNode(selectedNode.id)}
-                  className="w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded-sm bg-error-container text-on-error-container border border-outline hover:bg-error hover:text-on-error transition-colors duration-state-change"
+                  className="inline-flex items-center justify-center gap-xs px-sm py-sm rounded-sm bg-error-container text-on-error-container border border-outline hover:bg-error hover:text-on-error transition-colors duration-state-change"
                 >
                   <span
-                    className="material-symbols-outlined text-headline-md"
+                    className="material-symbols-outlined text-body-lg"
                     aria-hidden="true"
                   >
                     delete
                   </span>
-                  <span className="font-label text-label-md">
-                    Delete Component
-                  </span>
+                  <span className="font-label text-label-sm">Delete</span>
                 </button>
               </div>
             </>
@@ -1419,7 +1611,7 @@ export default function RightSidebar({ physics }) {
           role="tabpanel"
           className="flex-1 flex flex-col justify-between min-h-0"
         >
-          <div className="p-md flex flex-col gap-md overflow-y-auto flex-1">
+          <div className="p-md flex flex-col gap-sm overflow-y-auto overscroll-contain thin-scrollbar flex-1 min-h-0">
             <div className="flex items-center justify-between border-b border-outline pb-sm">
               <div className="flex items-center gap-xs">
                 <span
@@ -1454,39 +1646,151 @@ export default function RightSidebar({ physics }) {
               </div>
             ) : (
               <>
+                {/* Top Filter / PDF Selection Action Strip */}
+                <div className="bg-surface-container-low border border-outline rounded-sm p-sm flex flex-col gap-xs">
+                  <div className="flex items-center justify-between gap-xs">
+                    <span className="font-mono text-[11px] text-on-surface-variant">
+                      Total: {canvasBom.uniqueCount} items
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container font-mono text-[11px] font-semibold">
+                      In PDF: {page1Fit.selectedCount} / {canvasBom.uniqueCount}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPdfBomKeys(getMajorOnlyBomKeys(canvasBom.items))
+                      }
+                      title="Select core major equipment only (excludes auto flanges, OLETs, nipples, elbows)"
+                      className="px-xs py-1 rounded-xs bg-surface border border-outline hover:border-primary hover:bg-primary-container/50 font-label text-[11px] text-on-surface transition-colors"
+                    >
+                      Major Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPdfBomKeys(canvasBom.items.map((i) => i.key))
+                      }
+                      title="Include all items on Page 1 BOM"
+                      className="px-xs py-1 rounded-xs bg-surface border border-outline hover:border-primary hover:bg-primary-container/50 font-label text-[11px] text-on-surface transition-colors"
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPdfBomKeys([])}
+                      title="Uncheck all items from Page 1 BOM"
+                      className="px-xs py-1 rounded-xs bg-surface border border-outline hover:border-error hover:bg-error-container/50 font-label text-[11px] text-on-surface transition-colors"
+                    >
+                      Clear
+                    </button>
+                  </div>
+
+                  {/* Live PDF Page-1 Fit Indicator */}
+                  {page1Fit.selectedCount === 0 ? (
+                    <div className="flex items-center gap-xs px-xs py-1 rounded-xs bg-surface-container text-on-surface-variant font-body text-[11px]">
+                      <span className="material-symbols-outlined text-body-sm shrink-0">
+                        info
+                      </span>
+                      <span>No Page 1 items — Full BOM will print on Page 2</span>
+                    </div>
+                  ) : page1Fit.fitsCleanly ? (
+                    <div className="flex items-center gap-xs px-xs py-1 rounded-xs bg-secondary-container text-on-secondary-container font-body text-[11px]">
+                      <span className="material-symbols-outlined text-body-sm shrink-0">
+                        check_circle
+                      </span>
+                      <span>Fits cleanly on Page 1 BOM</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-xs px-xs py-1 rounded-xs bg-tertiary-container text-on-tertiary-container font-body text-[11px]">
+                      <span className="material-symbols-outlined text-body-sm shrink-0 mt-0.5">
+                        warning
+                      </span>
+                      <span>
+                        May overflow Page 1 — uncheck minor items or use Full Report (Page 2)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
                 <ul className="divide-y divide-outline border border-outline rounded-sm bg-surface">
-                  {canvasBom.items.map((item) => (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        onClick={() => flashBomHighlight(item.nodeIds, item.edgeIds)}
-                        title="Click to highlight matching components on canvas"
-                        className="w-full text-left p-sm flex items-start justify-between gap-sm hover:bg-primary-container/50 transition-colors"
+                  {canvasBom.items.map((item) => {
+                    const isChecked = selectedBomKeySet.has(item.key);
+                    return (
+                      <li
+                        key={item.key}
+                        className={`flex items-start gap-xs px-sm py-sm hover:bg-primary-container/40 transition-all ${
+                          isChecked ? '' : 'opacity-65'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-xs flex-wrap">
-                            <p className="font-body text-body-sm text-on-surface">
-                              <span className="font-mono text-on-surface-variant mr-xs">
-                                {item.itemNo}
-                              </span>
-                              {item.name}
+                        <label
+                          className="pt-0.5 shrink-0 cursor-pointer flex items-center"
+                          title={
+                            isChecked
+                              ? 'Included in Page 1 Major Components BOM (click to exclude)'
+                              : 'Full report only (Page 2+) — click to include on Page 1'
+                          }
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() =>
+                              togglePdfBomKey(item.key, canvasBom.items)
+                            }
+                            aria-label={`Include ${item.name} in Page 1 PDF BOM`}
+                            className="rounded-xs border-outline text-primary focus:ring-0 cursor-pointer"
+                          />
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => flashBomHighlight(item.nodeIds, item.edgeIds)}
+                          title="Click to highlight matching components on canvas"
+                          className="flex-1 min-w-0 text-left flex items-start justify-between gap-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-xs flex-wrap">
+                              <p
+                                className={`font-body text-body-sm ${
+                                  isChecked
+                                    ? 'text-on-surface font-medium'
+                                    : 'text-on-surface-variant'
+                                }`}
+                              >
+                                <span className="font-mono text-on-surface-variant mr-xs">
+                                  {item.itemNo}
+                                </span>
+                                {item.name}
+                              </p>
+                              {isChecked ? (
+                                <span className="px-1 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-mono text-[9px] leading-none font-semibold shrink-0">
+                                  PDF
+                                </span>
+                              ) : (
+                                <span className="px-1 py-0.5 rounded-xs bg-surface-container text-on-surface-variant font-mono text-[9px] leading-none shrink-0">
+                                  Full report
+                                </span>
+                              )}
+                              {item.isAuto && (
+                                <span className="px-1 py-0.5 rounded-xs bg-surface-container border border-outline font-mono text-[9px] leading-none text-on-surface-variant shrink-0">
+                                  Auto
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-mono text-[11px] text-on-surface-variant truncate">
+                              {item.spec}
                             </p>
-                            {item.isAuto && (
-                              <span className="px-1.5 py-0.5 rounded-xs bg-surface-container border border-outline font-mono text-[10px] leading-none text-on-surface-variant shrink-0">
-                                Auto
-                              </span>
-                            )}
                           </div>
-                          <p className="font-mono text-mono-sm text-on-surface-variant">
-                            {item.spec}
-                          </p>
-                        </div>
-                        <span className="font-mono text-mono-sm text-on-surface bg-surface-container px-xs py-0.5 rounded-xs shrink-0 tabular-nums">
-                          {item.qty} {item.unit}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                          <span className="font-mono text-mono-sm text-on-surface bg-surface-container px-xs py-0.5 rounded-xs shrink-0 tabular-nums">
+                            {item.qty} {item.unit}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 {canvasBom.boundaryCount > 0 && (
@@ -1501,16 +1805,22 @@ export default function RightSidebar({ physics }) {
           </div>
 
           {/* Live BOM Summary Footer + Quick Excel Export */}
-          <div className="p-md border-t border-outline bg-surface-container-low flex flex-col gap-sm shrink-0">
-            <div className="flex items-center justify-between font-mono text-mono-sm text-on-surface">
-              <span>Unique Items: {canvasBom.uniqueCount}</span>
-              <span>Total Qty: {canvasBom.totalQty} Nos.</span>
+          <div className="p-md border-t border-outline bg-surface-container-low flex flex-col gap-xs shrink-0">
+            <div className="flex items-center justify-between font-mono text-[11px] text-on-surface">
+              <span>System Total: {canvasBom.uniqueCount} Unique</span>
+              <span>{canvasBom.totalQty} Nos.</span>
+            </div>
+            <div className="flex items-center justify-between font-mono text-[11px] text-on-primary-container">
+              <span>Page 1 Major BOM:</span>
+              <span className="font-semibold">{page1Fit.selectedCount} Selected</span>
             </div>
             <button
               type="button"
               disabled={canvasBom.items.length === 0}
-              onClick={() => exportCanvasBomToExcel(projectTitle, canvasBom.items)}
-              className={`w-full inline-flex items-center justify-center gap-xs px-md py-xs rounded-sm font-label text-label-sm border transition-colors ${
+              onClick={() =>
+                exportCanvasBomToExcel(projectTitle, canvasBom.items, selectedBomKeySet)
+              }
+              className={`mt-xs w-full inline-flex items-center justify-center gap-xs px-md py-xs rounded-sm font-label text-label-sm border transition-colors ${
                 canvasBom.items.length === 0
                   ? 'bg-surface-container text-muted border-outline cursor-not-allowed'
                   : 'bg-surface text-on-surface border-outline hover:border-primary hover:bg-primary-container'

@@ -112,6 +112,9 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       label: `${ssvSize}" SSV`,
       sublabel: 'Slam-Shut Safety Valve',
       nominalSize: ssvSize,
+      sizeOption: `${ssvSize}"`,
+      ansiClass: '150#',
+      withFlange: true,
       zone: 'inlet',
     },
     {
@@ -124,6 +127,9 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       series: calcResults?.regulatorSizing?.selectedRegulator?.series || 'Type EZR (Pilot Operated)',
       brandName: calcResults?.regulatorSizing?.selectedRegulator?.brandName || 'Emerson Fisher',
       nominalSize: regSize,
+      sizeOption: `${regSize}"`,
+      ansiClass: '150#',
+      withFlange: true,
       zone: 'regulated',
       setpoint: reqPressure,
     },
@@ -149,6 +155,9 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       label: '1" RV',
       sublabel: 'Token Relief Valve',
       nominalSize: 1,
+      sizeOption: '1"',
+      ansiClass: '150#',
+      oletType: 'TOL',
       zone: 'regulated',
     },
     {
@@ -260,8 +269,8 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
   // Add each meter run branch dynamically
   runs.forEach((run, idx) => {
     const branchY = runCount === 1 ? mainY : firstBranchY + idx * branchSpacing;
-    const meterSize = run.selectedMeter.nominalSize;
-    const gSize = run.selectedMeter.gSize;
+    const meterSize = run.selectedPipeSize ?? run.selectedMeter.nominalSize;
+    const gSize = run.rating || run.selectedMeter.gSize;
     const runId = run.id || `run-${idx + 1}`;
     const bvUpId = `bv-up-${idx + 1}`;
     const tmId = `tm-${idx + 1}`;
@@ -277,6 +286,9 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         label: `${meterSize}" BV-${idx * 2 + 2}`,
         sublabel: `${run.label} Inlet Valve`,
         nominalSize: meterSize,
+        sizeOption: `${meterSize}"`,
+        ansiClass: '150#',
+        withFlange: true,
         zone: 'regulated',
         runId,
         isOpen: true,
@@ -289,13 +301,16 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         label: `${meterSize}" ${gSize} + EVC`,
         sublabel: `${run.label} Meter Run`,
         nominalSize: meterSize,
+        sizeOption: `${meterSize}"`,
+        ansiClass: '150#',
+        withFlange: true,
         gSize,
         zone: 'regulated',
         runId,
         designStdFlow: run.stdFlowM3Hr,
         designLineFlow: run.equivalentLineFlow,
-        beforeInches: run.beforeInches,
-        afterInches: run.afterInches,
+        beforeInches: run.before3DInch ?? run.beforeInches,
+        afterInches: run.after5DInch ?? run.afterInches,
       },
       {
         id: bvDownId,
@@ -305,6 +320,9 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         label: `${meterSize}" BV-${idx * 2 + 3}`,
         sublabel: `${run.label} Outlet Valve`,
         nominalSize: meterSize,
+        sizeOption: `${meterSize}"`,
+        ansiClass: '150#',
+        withFlange: true,
         zone: 'regulated',
         runId,
         isOpen: true,
@@ -317,6 +335,7 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         label: `${(run.label || `RUN ${idx + 1}`).toUpperCase()} OUTLET`,
         sublabel: `${meterSize}" ANSI 150#`,
         nominalSize: meterSize,
+        sizeOption: `${meterSize}"`,
         zone: 'regulated',
         runId,
         designStdFlow: run.stdFlowM3Hr,

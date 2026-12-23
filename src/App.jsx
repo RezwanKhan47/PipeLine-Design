@@ -18,8 +18,33 @@ export default function App() {
     }
   }, [theme]);
 
+  const isSimulator = activeTab === 'simulator';
+
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    if (isSimulator) {
+      html.style.overflow = 'hidden';
+      body.style.overflow = 'hidden';
+      window.scrollTo(0, 0);
+    } else {
+      html.style.overflow = '';
+      body.style.overflow = '';
+    }
+    return () => {
+      html.style.overflow = '';
+      body.style.overflow = '';
+    };
+  }, [isSimulator]);
+
   return (
-    <div className="min-h-screen bg-background text-on-background font-body flex flex-col">
+    <div
+      className={
+        isSimulator
+          ? 'h-screen w-screen overflow-hidden bg-background text-on-background font-body flex flex-col'
+          : 'min-h-screen bg-background text-on-background font-body flex flex-col'
+      }
+    >
       <TopNavBar />
       {activeTab === 'calculation' ? <CalculationStudio /> : <PidSimulator />}
       <PdfMetadataModal />

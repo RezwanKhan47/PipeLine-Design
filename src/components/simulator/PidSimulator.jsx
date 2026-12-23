@@ -40,10 +40,7 @@ export default function PidSimulator() {
   );
 
   return (
-    <div
-      className="flex-1 flex min-h-0 overflow-hidden"
-      style={{ height: 'calc(100vh - 56px)' }}
-    >
+    <div className="flex-1 min-h-0 flex overflow-hidden">
       <ComponentPalette />
       <SimulationCanvas physics={physics} />
       <RightSidebar physics={physics} />

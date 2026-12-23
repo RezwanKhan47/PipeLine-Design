@@ -85,6 +85,8 @@ export default function SimulationCanvas({ physics }) {
   const rotateSelectedNodes = useCmsStore((s) => s.rotateSelectedNodes);
   const deleteNodes = useCmsStore((s) => s.deleteNodes);
   const deleteEdge = useCmsStore((s) => s.deleteEdge);
+  const duplicateSelection = useCmsStore((s) => s.duplicateSelection);
+  const pasteFromSnapshot = useCmsStore((s) => s.pasteFromSnapshot);
   const addNodeFromPalette = useCmsStore((s) => s.addNodeFromPalette);
   const addWire = useCmsStore((s) => s.addWire);
   const updateEdge = useCmsStore((s) => s.updateEdge);
@@ -137,6 +139,11 @@ export default function SimulationCanvas({ physics }) {
 
   const [toolMode, setToolMode] = useState('select'); // 'select' | 'pan'
   const [spacePressed, setSpacePressed] = useState(false);
+  const [altPressed, setAltPressed] = useState(false);
+
+  // In-memory Miro-style clipboard for Ctrl+C / Ctrl+V
+  const clipboardRef = useRef({ nodes: [], edges: [], pasteCount: 0 });
+  const wheelHandlerRef = useRef(null);
 
   // Active pointer interaction states
   const [interaction, setInteraction] = useState(null);
@@ -158,6 +165,7 @@ export default function SimulationCanvas({ physics }) {
     panX: 0,
     panY: 0,
     initialNodePositions: {},
+    initialEdgeWaypoints: {},
     rotateNodeId: null,
     rotateCenterX: 0,
     rotateCenterY: 0,
@@ -187,9 +195,13 @@ export default function SimulationCanvas({ physics }) {
     }
   }, [sensingDrawMode]);
 
-  // Keyboard shortcuts: S (Sensing Line Mode), R (rotate), Delete/Backspace, Ctrl+Z/Y, Ctrl+A, Space, Esc
+  // Keyboard shortcuts: S (Sensing Line Mode), R (rotate), Delete/Backspace, Ctrl+Z/Y, Ctrl+A, Ctrl+C/V/D, Alt, Space, Esc
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (e.key === 'Alt') {
+        setAltPressed(true);
+      }
+
       const tag = document.activeElement?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
@@ -241,6 +253,73 @@ export default function SimulationCanvas({ physics }) {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          const idSet = new Set(selectedIds);
+          const copiedNodes = sim.nodes
+            .filter((n) => idSet.has(n.id))
+            .map((n) => ({ ...n }));
+          const copiedEdgeIdSet = new Set();
+          const copiedEdges = [];
+          sim.edges.forEach((edge) => {
+            if (edge.sourceTap?.edgeId) return;
+            const u = edge.sourceNodeId || edge.from;
+            const v = edge.targetNodeId || edge.to;
+            if (idSet.has(u) && idSet.has(v)) {
+              copiedEdgeIdSet.add(edge.id);
+              copiedEdges.push({
+                ...edge,
+                waypoints: Array.isArray(edge.waypoints)
+                  ? edge.waypoints.map((w) => ({ ...w }))
+                  : [],
+              });
+            }
+          });
+          sim.edges.forEach((edge) => {
+            if (!edge.sourceTap?.edgeId) return;
+            const v = edge.targetNodeId || edge.to;
+            if (copiedEdgeIdSet.has(edge.sourceTap.edgeId) && idSet.has(v)) {
+              copiedEdges.push({
+                ...edge,
+                sourceTap: { ...edge.sourceTap },
+                waypoints: Array.isArray(edge.waypoints)
+                  ? edge.waypoints.map((w) => ({ ...w }))
+                  : [],
+              });
+            }
+          });
+          clipboardRef.current = {
+            nodes: copiedNodes,
+            edges: copiedEdges,
+            pasteCount: 0,
+          };
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (clipboardRef.current.nodes.length > 0) {
+          e.preventDefault();
+          clipboardRef.current.pasteCount += 1;
+          const step = 40 * clipboardRef.current.pasteCount;
+          pasteFromSnapshot(
+            clipboardRef.current.nodes,
+            clipboardRef.current.edges,
+            { x: step, y: step }
+          );
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          duplicateSelection(selectedIds, { x: 40, y: 40 });
+        }
+        return;
+      }
+
       if (
         e.key.toLowerCase() === 'r' &&
         !e.ctrlKey &&
@@ -266,23 +345,34 @@ export default function SimulationCanvas({ physics }) {
 
     const onKeyUp = (e) => {
       if (e.code === 'Space') setSpacePressed(false);
+      if (e.key === 'Alt') setAltPressed(false);
+    };
+
+    const onBlur = () => {
+      setSpacePressed(false);
+      setAltPressed(false);
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [
     selectedIds,
     sim.nodes,
+    sim.edges,
     sim.selectedEdgeId,
     sensingDrawMode,
     setSensingDrawMode,
     rotateSelectedNodes,
     deleteNodes,
     deleteEdge,
+    duplicateSelection,
+    pasteFromSnapshot,
     selectNodes,
     selectEdge,
     undo,
@@ -372,9 +462,10 @@ export default function SimulationCanvas({ physics }) {
     }
   };
 
-  // Cursor-anchored smooth zoom (0.4x to 2.5x)
-  const handleWheel = (e) => {
+  // Non-passive cursor-anchored smooth wheel zoom (0.4x to 2.5x) — completely blocks page scroll & browser pinch-zoom
+  wheelHandlerRef.current = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
@@ -398,6 +489,14 @@ export default function SimulationCanvas({ physics }) {
       pan: { x: Math.round(nextPanX), y: Math.round(nextPanY) },
     });
   };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onNativeWheel = (e) => wheelHandlerRef.current?.(e);
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, []);
 
   const handleZoomButton = (delta) => {
     const nextZoom = Math.min(2.5, Math.max(0.4, Number((sim.zoom + delta).toFixed(2))));
@@ -537,8 +636,12 @@ export default function SimulationCanvas({ physics }) {
   const handleNodePointerDown = (e, node) => {
     e.stopPropagation();
 
-    // In Sensing Draw Mode, clicking an SSV or Regulator snaps to its closest sensing port!
-    if (sensingDrawMode && sensingDraft && (node.type === 'ssv' || node.type === 'reg')) {
+    // In Sensing Draw Mode, clicking an SSV, Regulator, or combined Reg+SSV snaps to its closest sensing port!
+    if (
+      sensingDrawMode &&
+      sensingDraft &&
+      (node.type === 'ssv' || node.type === 'reg' || node.type === 'reg_ssv')
+    ) {
       const pt = clientToWorld(e.clientX, e.clientY);
       const nearestSensing = findNearestPort(pt, [node], null, 120, 'sensing');
       if (nearestSensing) {
@@ -572,6 +675,45 @@ export default function SimulationCanvas({ physics }) {
       return;
     }
 
+    const pt = clientToWorld(e.clientX, e.clientY);
+
+    // Miro-Style Alt + Drag: clone selected group (or clicked node) and smoothly drag the clones!
+    if (e.altKey) {
+      const sourceIds = selectedSet.has(node.id) ? selectedIds : [node.id];
+      const { clonedNodes, clonedEdges } = duplicateSelection(
+        sourceIds,
+        { x: 0, y: 0 },
+        { pushHistory: true }
+      );
+      if (clonedNodes.length > 0) {
+        const initialPositions = {};
+        clonedNodes.forEach((cn) => {
+          initialPositions[cn.id] = { x: cn.x, y: cn.y };
+        });
+        const initialWaypoints = {};
+        clonedEdges.forEach((ce) => {
+          if (Array.isArray(ce.waypoints) && ce.waypoints.length > 0) {
+            initialWaypoints[ce.id] = ce.waypoints.map((w) => ({ ...w }));
+          }
+        });
+        dragOrigin.current = {
+          ...dragOrigin.current,
+          pointerId: e.pointerId,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          worldX: pt.x,
+          worldY: pt.y,
+          initialNodePositions: initialPositions,
+          initialEdgeWaypoints: initialWaypoints,
+          historyPushed: true, // Entire Alt+Drag clone + drop is 1 single Undo step!
+          moved: true,
+        };
+        setInteraction('drag-nodes');
+        capturePointer(e.pointerId);
+        return;
+      }
+    }
+
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     let activeIds;
 
@@ -587,12 +729,25 @@ export default function SimulationCanvas({ physics }) {
       activeIds = [node.id];
     }
 
-    const pt = clientToWorld(e.clientX, e.clientY);
+    const activeIdSet = new Set(activeIds);
     const initialPositions = {};
     activeIds.forEach((id) => {
       const n = nodeMap.get(id);
       if (n) initialPositions[id] = { x: n.x, y: n.y };
     });
+
+    // Capture custom waypoints on internal wires connecting two selected nodes so group drags shift them together!
+    const initialWaypoints = {};
+    if (activeIds.length > 1) {
+      sim.edges.forEach((edge) => {
+        if (!Array.isArray(edge.waypoints) || edge.waypoints.length === 0) return;
+        const u = edge.sourceNodeId || edge.from;
+        const v = edge.targetNodeId || edge.to;
+        if (activeIdSet.has(u) && activeIdSet.has(v)) {
+          initialWaypoints[edge.id] = edge.waypoints.map((w) => ({ ...w }));
+        }
+      });
+    }
 
     dragOrigin.current = {
       ...dragOrigin.current,
@@ -602,6 +757,7 @@ export default function SimulationCanvas({ physics }) {
       worldX: pt.x,
       worldY: pt.y,
       initialNodePositions: initialPositions,
+      initialEdgeWaypoints: initialWaypoints,
       historyPushed: false,
       moved: false,
     };
@@ -786,7 +942,18 @@ export default function SimulationCanvas({ physics }) {
       entries.forEach(([id, start]) => {
         nextPositions[id] = { x: start.x + dx, y: start.y + dy };
       });
-      moveNodes(nextPositions);
+      const wpEntries = Object.entries(dragOrigin.current.initialEdgeWaypoints || {});
+      let nextWaypoints = null;
+      if (wpEntries.length > 0) {
+        nextWaypoints = {};
+        wpEntries.forEach(([edgeId, wps]) => {
+          nextWaypoints[edgeId] = wps.map((w) => ({
+            x: Math.round(w.x + dx),
+            y: Math.round(w.y + dy),
+          }));
+        });
+      }
+      moveNodes(nextPositions, nextWaypoints);
     } else if (interaction === 'wire-drag') {
       const srcPort = dragOrigin.current.wireSrcPort;
       const isSensingDrag = srcPort?.kind === 'sensing' || sensingDrawMode;
@@ -1029,14 +1196,15 @@ export default function SimulationCanvas({ physics }) {
   return (
     <main
       ref={containerRef}
-      className="flex-1 min-w-0 dot-grid-canvas relative overflow-hidden flex flex-col justify-between"
+      className="flex-1 min-w-0 h-full dot-grid-canvas relative overflow-hidden overscroll-none touch-none select-none flex flex-col justify-between"
       onDragOver={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
       }}
       onDrop={handleDrop}
     >
-      {/* Full-bleed Interactive P&ID SVG Canvas with Pointer Capture */}
+      {/* Full-bleed Interactive P&ID SVG Canvas with Pointer Capture & Non-Passive Wheel Zoom */}
       <svg
         ref={svgRef}
         id="pid-svg"
@@ -1047,12 +1215,11 @@ export default function SimulationCanvas({ physics }) {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
         className={`absolute inset-0 w-full h-full select-none ${
           isDark ? 'canvas-cursor-dark' : 'canvas-cursor-light'
         } ${isPanCursor ? 'canvas-cursor-panning' : ''} ${
           isWiringActive || sensingDrawMode ? 'canvas-cursor-wire' : ''
-        }`}
+        } ${altPressed && !isPanCursor && !isWiringActive && !sensingDrawMode ? 'canvas-cursor-copy' : ''}`}
         aria-label="Interactive P&ID Schematic"
       >
         <rect

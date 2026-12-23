@@ -174,13 +174,16 @@ function renderCadPrintNode(node, cadContext = {}) {
     case 'ssv': {
       const hasTop = connectedPorts.has('sensingTop');
       const hasBottom = connectedPorts.has('sensingBottom');
+      const withFlange = node.withFlange !== false;
       return (
         <g transform={tx} data-render-mode="cad-print" data-cad-type="ssv">
           <g transform={rotTransform}>
             <line x1="-18" y1="0" x2="-15" y2="0" stroke="#000000" strokeWidth="1.25" />
             <line x1="15" y1="0" x2="18" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" strokeWidth="1.35" />
-            {!isPairedSsv && (
+            {withFlange && (
+              <line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" strokeWidth="1.35" />
+            )}
+            {withFlange && !isPairedSsv && (
               <line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" strokeWidth="1.35" />
             )}
             <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
@@ -205,16 +208,19 @@ function renderCadPrintNode(node, cadContext = {}) {
     case 'reg': {
       const hasTop = connectedPorts.has('sensingTop');
       const hasBottom = connectedPorts.has('sensingBottom');
+      const withFlange = node.withFlange !== false;
       const midX = pairedSsv ? ((pairedSsv.x - node.x) / 2).toFixed(1) : '0';
       return (
         <g transform={tx} data-render-mode="cad-print" data-cad-type="reg">
           <g transform={rotTransform}>
             <line x1="-22" y1="0" x2="-17" y2="0" stroke="#000000" strokeWidth="1.25" />
             <line x1="17" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
-            {!pairedSsv && (
+            {withFlange && !pairedSsv && (
               <line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" strokeWidth="1.35" />
             )}
-            <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            {withFlange && (
+              <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            )}
             <polygon points="-16,-8.5 0,0 -16,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
             <polygon points="16,-8.5 0,0 16,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
             <line x1="0" y1="0" x2="0" y2="-18" stroke="#000000" strokeWidth="1.1" />
@@ -236,6 +242,57 @@ function renderCadPrintNode(node, cadContext = {}) {
               {`${size} Regulator`}
             </text>
           )}
+        </g>
+      );
+    }
+
+    case 'reg_ssv': {
+      const hasTop = connectedPorts.has('sensingTop');
+      const hasBottom = connectedPorts.has('sensingBottom');
+      const withFlange = node.withFlange !== false;
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="reg_ssv">
+          <g transform={rotTransform}>
+            <line x1="-34" y1="0" x2="-30" y2="0" stroke="#000000" strokeWidth="1.25" />
+            <line x1="30" y1="0" x2="34" y2="0" stroke="#000000" strokeWidth="1.25" />
+            {withFlange && (
+              <>
+                <line x1="-31" y1="-10" x2="-31" y2="10" stroke="#000000" strokeWidth="1.35" />
+                <line x1="31" y1="-10" x2="31" y2="10" stroke="#000000" strokeWidth="1.35" />
+              </>
+            )}
+            <polygon points="-29,-8.5 -15,0 -29,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="-1,-8.5 -15,0 -1,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <line x1="-15" y1="0" x2="-15" y2="-28" stroke="#000000" strokeWidth="1.1" />
+            <line x1="-19" y1="-10" x2="-11" y2="-13" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-19" y1="-14.5" x2="-11" y2="-17.5" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-19" y1="-19" x2="-11" y2="-22" stroke="#000000" strokeWidth="0.95" />
+            <rect x="-23" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.1" />
+            <polygon points="1,-8.5 15,0 1,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="29,-8.5 15,0 29,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <line x1="15" y1="0" x2="15" y2="-18" stroke="#000000" strokeWidth="1.1" />
+            <path d="M 4 -18 A 11 11 0 0 1 26 -18 Z" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            {hasTop && (
+              <>
+                <line x1="-15" y1="-33" x2="-15" y2="-42" stroke="#000000" strokeWidth="0.9" />
+                <line x1="15" y1="-29" x2="15" y2="-42" stroke="#000000" strokeWidth="0.9" />
+                <line x1="-15" y1="-42" x2="15" y2="-42" stroke="#000000" strokeWidth="0.9" />
+              </>
+            )}
+            {hasBottom && (
+              <>
+                <line x1="-15" y1="0" x2="-15" y2="16" stroke="#000000" strokeWidth="0.9" />
+                <line x1="15" y1="0" x2="15" y2="16" stroke="#000000" strokeWidth="0.9" />
+                <line x1="-15" y1="16" x2="15" y2="16" stroke="#000000" strokeWidth="0.9" />
+              </>
+            )}
+          </g>
+          <text x="0" y="-47" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} Regulator`}
+          </text>
+          <text x="0" y="-37" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            with SSV
+          </text>
         </g>
       );
     }
@@ -1051,9 +1108,16 @@ export default function PidNodeSvg({
 
     case 'ssv': {
       const tripped = st.tripped;
+      const withFlange = node.withFlange !== false;
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
+            {withFlange && (
+              <>
+                <line x1="-17" y1="-13" x2="-17" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
+                <line x1="17" y1="-13" x2="17" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
+              </>
+            )}
             <polygon
               points="-16,-12 0,0 -16,12"
               fill={palette.surface}
@@ -1124,10 +1188,17 @@ export default function PidNodeSvg({
       );
     }
 
-    case 'reg':
+    case 'reg': {
+      const withFlange = node.withFlange !== false;
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
+            {withFlange && (
+              <>
+                <line x1="-21" y1="-13" x2="-21" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
+                <line x1="21" y1="-13" x2="21" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
+              </>
+            )}
             <polygon
               points="-20,-12 0,0 -20,12"
               fill={palette.surface}
@@ -1169,6 +1240,109 @@ export default function PidNodeSvg({
           {renderSelectionOverlay(54, 74, -6)}
         </g>
       );
+    }
+
+    case 'reg_ssv': {
+      const tripped = Boolean(st.tripped || node.ssvTripped);
+      const withFlange = node.withFlange !== false;
+      const ssvStroke = tripped ? palette.errStroke : palette.ink;
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            {withFlange && (
+              <>
+                <line x1="-32" y1="-13" x2="-32" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
+                <line x1="32" y1="-13" x2="32" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
+              </>
+            )}
+            <polygon
+              points="-30,-11 -15,0 -30,11"
+              fill={palette.surface}
+              stroke={ssvStroke}
+              strokeWidth="2"
+            />
+            <polygon
+              points="0,-11 -15,0 0,11"
+              fill={palette.surface}
+              stroke={ssvStroke}
+              strokeWidth="2"
+            />
+            <line x1="-15" y1="0" x2="-15" y2="-28" stroke={ssvStroke} strokeWidth="2" />
+            <line x1="-19" y1="-10" x2="-11" y2="-13" stroke={ssvStroke} strokeWidth="1.5" />
+            <line x1="-19" y1="-15" x2="-11" y2="-18" stroke={ssvStroke} strokeWidth="1.5" />
+            <line x1="-19" y1="-20" x2="-11" y2="-23" stroke={ssvStroke} strokeWidth="1.5" />
+            <rect
+              x="-28"
+              y="-42"
+              width="26"
+              height="14"
+              rx="3"
+              fill={tripped ? palette.errBg : palette.regBg}
+              stroke={tripped ? palette.errStroke : palette.regStroke}
+              strokeWidth="1.5"
+            />
+            <text
+              x="-15"
+              y="-32"
+              textAnchor="middle"
+              fontFamily="JetBrains Mono"
+              fontSize="8.5"
+              fontWeight="700"
+              fill={tripped ? palette.errText : palette.regText}
+            >
+              SSV
+            </text>
+            <polygon
+              points="0,-11 15,0 0,11"
+              fill={palette.surface}
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+            <polygon
+              points="30,-11 15,0 30,11"
+              fill={palette.surface}
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+            <line x1="15" y1="0" x2="15" y2="-20" stroke={palette.regStroke} strokeWidth="2" />
+            <path
+              d="M 1 -20 C 1 -36, 29 -36, 29 -20 Z"
+              fill={palette.regBg}
+              stroke={palette.regStroke}
+              strokeWidth="2"
+            />
+          </g>
+          {tripped && (
+            <g>
+              <rect x="-28" y="-64" width="56" height="16" rx="8" fill={palette.errStroke} />
+              <text
+                x="0"
+                y="-53"
+                textAnchor="middle"
+                fontFamily="JetBrains Mono"
+                fontSize="9"
+                fontWeight="700"
+                fill="#FFFFFF"
+              >
+                TRIPPED
+              </text>
+            </g>
+          )}
+          <text
+            x="0"
+            y="28"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(72, 74, -10)}
+        </g>
+      );
+    }
 
     case 'rv':
       return (

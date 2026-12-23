@@ -2,7 +2,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 import { SAMPLE_PRESETS } from '../../catalogs/cmsCatalog';
 import { exportToExcel, exportToPdfReport } from '../../simulator/exporters';
-import { aggregateCanvasBom } from '../../engine/canvasBomAggregator';
+import {
+  aggregateCanvasBom,
+  resolveActiveSelectedBomKeySet,
+} from '../../engine/canvasBomAggregator';
 
 export default function TopNavBar() {
   const activeTab = useCmsStore((s) => s.activeTab);
@@ -24,6 +27,7 @@ export default function TopNavBar() {
   const theme = useCmsStore((s) => s.theme);
   const toggleTheme = useCmsStore((s) => s.toggleTheme);
   const openPdfModal = useCmsStore((s) => s.openPdfModal);
+  const pdfSelectedBomKeys = useCmsStore((s) => s.pdfSelectedBomKeys);
 
   const [sampleOpen, setSampleOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -60,11 +64,14 @@ export default function TopNavBar() {
     ).items;
 
   const handleExcelExport = () => {
+    const activeBom = getActiveBom();
+    const selectedSet = resolveActiveSelectedBomKeySet(activeBom, pdfSelectedBomKeys);
     exportToExcel(
       projectTitle,
       { sourcePressure, reqPressure, constants },
       calcResults,
-      getActiveBom()
+      activeBom,
+      selectedSet
     );
     setExportOpen(false);
   };

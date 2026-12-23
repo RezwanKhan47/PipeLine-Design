@@ -49,6 +49,7 @@ export default function MeterSizingCard() {
   const updateConstant = useCmsStore((s) => s.updateConstant);
   const resetMeterLinePToAuto = useCmsStore((s) => s.resetMeterLinePToAuto);
   const updateMeterRun = useCmsStore((s) => s.updateMeterRun);
+  const setRunMeterPipeSize = useCmsStore((s) => s.setRunMeterPipeSize);
   const { meterSizing } = useCmsStore((s) => s.calcResults);
 
   const [expandedRunIds, setExpandedRunIds] = useState({});
@@ -353,14 +354,80 @@ export default function MeterSizingCard() {
                   )}
                 </div>
 
-                <div className="bg-secondary-container border border-outline rounded-xs p-sm flex items-center justify-between gap-sm">
-                  <span className="font-label text-label-md text-on-secondary-container">
-                    Selected Meter
-                  </span>
-                  <span className="font-mono text-mono-md text-on-secondary-container tabular-nums">
-                    {run.selectedMeter.displayLabel}
-                  </span>
-                </div>
+                {/* Selected Meter Bar: single readout when 1 size, segmented pills when multiple sizes */}
+                {run.availableSizes && run.availableSizes.length > 1 ? (
+                  <div className="bg-secondary-container border border-outline rounded-xs p-sm flex flex-wrap items-center justify-between gap-sm">
+                    <div className="flex flex-col">
+                      <span className="font-label text-label-md text-on-secondary-container">
+                        Selected Meter
+                      </span>
+                      <span className="font-body text-[11px] text-on-secondary-container/75">
+                        {run.availableSizes.length} pipe sizes available
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-xs">
+                      <div
+                        role="radiogroup"
+                        aria-label={`Select pipe size for ${run.label} ${run.rating}`}
+                        className="inline-flex items-center gap-xs flex-wrap"
+                      >
+                        {run.availableSizes.map((sz) => {
+                          const isActive = run.selectedPipeSize === sz;
+                          const isHeaderMatch = run.headerMatchSize === sz;
+                          return (
+                            <button
+                              key={sz}
+                              type="button"
+                              role="radio"
+                              aria-checked={isActive}
+                              onClick={() => setRunMeterPipeSize(run.id, sz)}
+                              title={
+                                isHeaderMatch
+                                  ? `Matches ${sz}" Regulator Outlet Header (3D: ${
+                                      sz * run.selectedMeter.straightBeforeD
+                                    }", 5D: ${sz * run.selectedMeter.straightAfterD}")`
+                                  : `Select ${sz}" ${run.rating} (3D: ${
+                                      sz * run.selectedMeter.straightBeforeD
+                                    }", 5D: ${sz * run.selectedMeter.straightAfterD}")`
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xs border text-mono-sm transition-all ${
+                                isActive
+                                  ? 'bg-emerald-600 text-white border-emerald-600 font-mono font-semibold shadow-sm'
+                                  : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50 font-mono dark:bg-surface dark:text-emerald-300 dark:border-emerald-800'
+                              }`}
+                            >
+                              <span>{`${sz}" ${run.rating}`}</span>
+                              {isHeaderMatch && (
+                                <span
+                                  className={`px-1 py-0 rounded-[2px] font-label text-[9px] leading-tight ${
+                                    isActive
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                  }`}
+                                >
+                                  Matches {sz}&quot; Header
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="font-mono text-[11px] text-on-secondary-container/80">
+                        ({run.ansiClass})
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bg-secondary-container border border-outline rounded-xs p-sm flex items-center justify-between gap-sm">
+                    <span className="font-label text-label-md text-on-secondary-container">
+                      Selected Meter
+                    </span>
+                    <span className="font-mono text-mono-md text-on-secondary-container tabular-nums">
+                      {run.selectedMeter.displayLabel}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between text-body-sm text-on-surface-variant pt-xs border-t border-outline">
                   <span>Straight Pipe Lengths:</span>

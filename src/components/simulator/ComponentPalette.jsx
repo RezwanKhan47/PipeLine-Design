@@ -80,6 +80,12 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: `${s}" Regulator`,
     sublabel: `${s}" 150# Pilot Regulator`,
   })),
+  reg_ssv: [1, 2, 3, 4, 6].map((s) => ({
+    value: `${s}"`,
+    nominalSize: s,
+    label: `${s}" Reg + SSV`,
+    sublabel: `${s}" 150# Regulator with SSV`,
+  })),
   rv: [1, 1.5, 2].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
@@ -289,6 +295,26 @@ export const PALETTE_GROUPS = [
         ),
       },
       {
+        type: 'reg_ssv',
+        name: 'Regulator with SSV',
+        defaultLabel: '2" Reg + SSV',
+        defaultSublabel: '2" 150# Regulator with SSV',
+        defaultSize: '2"',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <polygon points="2,12 7,15 2,18" fill="#FEF2F2" stroke="#DC2626" strokeWidth="1.2" />
+            <polygon points="12,12 7,15 12,18" fill="#FEF2F2" stroke="#DC2626" strokeWidth="1.2" />
+            <line x1="7" y1="15" x2="7" y2="7" stroke="#DC2626" strokeWidth="1.3" />
+            <rect x="4" y="4.5" width="6" height="3" rx="0.7" fill="#DC2626" />
+            <polygon points="12,12 17,15 12,18" fill="#ECFDF5" stroke="#059669" strokeWidth="1.2" />
+            <polygon points="22,12 17,15 22,18" fill="#ECFDF5" stroke="#059669" strokeWidth="1.2" />
+            <line x1="17" y1="15" x2="17" y2="9" stroke="#059669" strokeWidth="1.3" />
+            <path d="M13 9C13 5.5 21 5.5 21 9Z" fill="#059669" />
+          </svg>
+        ),
+      },
+      {
         type: 'rv',
         name: 'Relief Valve (RV)',
         defaultLabel: '1" RV',
@@ -425,9 +451,9 @@ export default function ComponentPalette() {
   return (
     <aside
       style={{ width: '264px' }}
-      className="shrink-0 bg-surface border-r border-outline flex flex-col"
+      className="h-full shrink-0 bg-surface border-r border-outline flex flex-col overflow-hidden"
     >
-      <div className="p-md border-b border-outline">
+      <div className="p-md border-b border-outline shrink-0">
         <label className="flex flex-col">
           <span className="sr-only">Search valves, meters</span>
           <div className="flex items-center gap-sm bg-surface-container-low border border-outline rounded-sm px-sm py-xs focus-within:border-primary focus-within:bg-surface">
@@ -451,7 +477,7 @@ export default function ComponentPalette() {
 
       <div
         id="palette-list"
-        className="flex-1 overflow-y-auto p-md flex flex-col gap-lg"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scrollbar p-md flex flex-col gap-lg"
       >
         {PALETTE_GROUPS.map((group) => {
           const visibleItems = group.items.filter(

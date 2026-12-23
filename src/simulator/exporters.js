@@ -12,18 +12,38 @@ function sanitizeFilename(name) {
 
 /**
  * Exports strictly canvas-driven Materials List (BOM) as a dedicated Excel (.xlsx) sheet.
+ * Retains 100% of canvas items and tags each row with `PDF Page 1` ("Major" vs "Full Report").
  */
-export function exportCanvasBomToExcel(projectTitle, canvasBomItems = []) {
+export function exportCanvasBomToExcel(
+  projectTitle,
+  canvasBomItems = [],
+  selectedKeySet = null
+) {
   const wb = XLSX.utils.book_new();
   const totalQty = canvasBomItems.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+  const hasSelection = selectedKeySet instanceof Set;
+  const page1Count = hasSelection
+    ? canvasBomItems.filter((b) => selectedKeySet.has(b.key)).length
+    : canvasBomItems.length;
+
   const rows = [
     ['Natural Gas CMS P&ID — Live Canvas Materials List (BOM)'],
     ['Project Title', projectTitle],
     ['Exported At', new Date().toLocaleString()],
     ['Unique Line Items', canvasBomItems.length],
+    ['Page 1 Major BOM Items', page1Count],
     ['Total Equipment Quantity', `${totalQty} Nos.`],
     [],
-    ['Item No.', 'Equipment Description', 'Specification', 'Rating / Standard', 'Qty', 'Unit', 'Category'],
+    [
+      'Item No.',
+      'Equipment Description',
+      'Specification',
+      'Rating / Standard',
+      'Qty',
+      'Unit',
+      'Category',
+      'PDF Page 1',
+    ],
     ...canvasBomItems.map((b) => [
       b.itemNo,
       b.name,
@@ -32,17 +52,19 @@ export function exportCanvasBomToExcel(projectTitle, canvasBomItems = []) {
       b.qty,
       b.unit,
       b.category,
+      !hasSelection || selectedKeySet.has(b.key) ? 'Major' : 'Full Report',
     ]),
   ];
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws['!cols'] = [
     { wch: 10 },
-    { wch: 34 },
     { wch: 36 },
+    { wch: 38 },
     { wch: 18 },
     { wch: 8 },
     { wch: 8 },
     { wch: 20 },
+    { wch: 14 },
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Canvas Materials List');
   XLSX.writeFile(wb, `${sanitizeFilename(projectTitle)}_canvas_bom.xlsx`);
@@ -51,7 +73,13 @@ export function exportCanvasBomToExcel(projectTitle, canvasBomItems = []) {
 /**
  * Exports full CMS Calculation Report & BOM as a multi-sheet Excel (.xlsx) workbook.
  */
-export function exportToExcel(projectTitle, inputs, calcResults, bom) {
+export function exportToExcel(
+  projectTitle,
+  inputs,
+  calcResults,
+  bom,
+  selectedKeySet = null
+) {
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: Executive Summary & Given Data
@@ -163,20 +191,40 @@ export function exportToExcel(projectTitle, inputs, calcResults, bom) {
   XLSX.utils.book_append_sheet(wb, wsMeters, 'Meter Sizing');
 
   // Sheet 4: Bill of Materials
+  const hasSelection = selectedKeySet instanceof Set;
   const bomRows = [
     ['BILL OF MATERIALS (BOM)'],
-    ['Item No.', 'Equipment Description', 'Specification', 'Rating / Standard', 'Qty', 'Unit', 'Category'],
-    ...bom.map((b) => [b.itemNo, b.name, b.spec, b.rating, b.qty, b.unit, b.category]),
+    [
+      'Item No.',
+      'Equipment Description',
+      'Specification',
+      'Rating / Standard',
+      'Qty',
+      'Unit',
+      'Category',
+      'PDF Page 1',
+    ],
+    ...bom.map((b) => [
+      b.itemNo,
+      b.name,
+      b.spec,
+      b.rating,
+      b.qty,
+      b.unit,
+      b.category,
+      !hasSelection || selectedKeySet.has(b.key) ? 'Major' : 'Full Report',
+    ]),
   ];
   const wsBom = XLSX.utils.aoa_to_sheet(bomRows);
   wsBom['!cols'] = [
     { wch: 10 },
-    { wch: 32 },
-    { wch: 32 },
+    { wch: 34 },
+    { wch: 36 },
     { wch: 18 },
     { wch: 8 },
     { wch: 8 },
-    { wch: 16 },
+    { wch: 18 },
+    { wch: 14 },
   ];
   XLSX.utils.book_append_sheet(wb, wsBom, 'Materials List');
 
@@ -390,6 +438,7 @@ export function exportToDrawio(nodes, edges, projectTitle) {
     bv: 'shape=collate;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#2563EB;',
     ssv: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF2F2;strokeColor=#DC2626;fontStyle=1;',
     reg: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
+    reg_ssv: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
     fs: 'shape=mxgraph.fluid_power.x12190;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#475569;',
     dgf: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#475569;',
     tm: 'ellipse;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',

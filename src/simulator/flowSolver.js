@@ -127,9 +127,16 @@ export function solvePidPhysics({
     };
   }
 
-  // Check if auto-trip condition is met (setpoint >= tripLimit) when a regulator & ssv exist
-  const hasSsv = nodes.some((n) => n.type === 'ssv');
-  const effectiveSsvTripped = hasSsv && (ssvTripped || setpoint >= tripLimit);
+  // Check if auto-trip condition is met (setpoint >= tripLimit) when a regulator & ssv / reg_ssv exist
+  const hasSsv = nodes.some((n) => n.type === 'ssv' || n.type === 'reg_ssv');
+  const anyNodeSsvTripped = nodes.some(
+    (n) =>
+      n.type === 'reg_ssv' &&
+      (Boolean(n.ssvTripped) ||
+        (Number(n.setpointPsig ?? setpoint) >= Number(n.tripLimitPsig ?? tripLimit)))
+  );
+  const effectiveSsvTripped =
+    hasSsv && (ssvTripped || setpoint >= tripLimit || anyNodeSsvTripped);
 
   // Step 1: Forward pressure propagation from all DRS sources via BFS (building a DAG parent tree!)
   const nodeState = {};
@@ -188,6 +195,35 @@ export function solvePidPhysics({
       st.pressureOut = 0;
       st.tripped = true;
       st.status = 'tripped';
+      continue;
+    }
+
+    if (node.type === 'reg_ssv') {
+      const nodeSetP =
+        node.setpointPsig !== undefined ? Number(node.setpointPsig) : setpoint;
+      const nodeTripP =
+        node.tripLimitPsig !== undefined ? Number(node.tripLimitPsig) : tripLimit;
+      const isTripped =
+        Boolean(node.ssvTripped) || effectiveSsvTripped || nodeSetP >= nodeTripP;
+      if (isTripped) {
+        st.pressureOut = 0;
+        st.tripped = true;
+        st.status = 'tripped';
+        continue;
+      }
+      const outP = Math.min(pressure, nodeSetP);
+      st.pressureOut = outP;
+      st.status = 'optimal';
+      for (const { neighbor, edge } of processAdj.get(id) || []) {
+        const prevD = depth.get(neighbor);
+        if (prevD === undefined) {
+          depth.set(neighbor, d + 1);
+          upstreamEdges.get(neighbor).push({ parentId: id, edge });
+          queue.push({ id: neighbor, pressure: outP, zone: 'regulated', d: d + 1 });
+        } else if (prevD === d + 1) {
+          upstreamEdges.get(neighbor).push({ parentId: id, edge });
+        }
+      }
       continue;
     }
 
@@ -433,8 +469,8 @@ export function solvePidPhysics({
     const nominal = n.type === 'reg' ? 6 : n.nominalSize || 4;
     st.velocityFps = calcVelocityFps(st.flowStd * (safetyMargin > 0 ? 1 : 1), velP, nominal);
 
-    if (n.type === 'reg') {
-      if (effectiveSsvTripped) st.status = 'tripped';
+    if (n.type === 'reg' || n.type === 'reg_ssv') {
+      if (st.tripped || effectiveSsvTripped) st.status = 'tripped';
       else if (!st.pressurized || st.flowStd <= 0) st.status = 'isolated';
       else if (anyVenting || anyPurgingUnderPressure) st.status = 'caution';
       else st.status = 'optimal';
@@ -512,7 +548,7 @@ export function solvePidPhysics({
     .reduce((s, o) => s + nodeState[o.id].flowStd, 0);
   const totalFlowStd = outletFlowSum + offtakeFlowSum;
 
-  const regNode = nodes.find((n) => n.type === 'reg');
+  const regNode = nodes.find((n) => n.type === 'reg' || n.type === 'reg_ssv');
   const regState = regNode ? nodeState[regNode.id] : null;
   const outletPressure = regState && regState.pressurized
     ? regState.pressureOut

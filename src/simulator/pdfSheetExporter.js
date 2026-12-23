@@ -1,6 +1,10 @@
 import { resolveEdgePolyline } from './portUtils.js';
 import { psigToBargLabel } from './cadSvgRenderer.js';
-import { aggregateCanvasBom } from '../engine/canvasBomAggregator.js';
+import {
+  aggregateCanvasBom,
+  buildBalancedPage1BomLayout,
+  resolveActiveSelectedBomKeySet,
+} from '../engine/canvasBomAggregator.js';
 
 /**
  * Official Utility-Grade P&ID PDF Sheet Exporter (BGDCL / Draw.io Sheet Style)
@@ -109,14 +113,15 @@ export function deriveInletOutletConnection(nodes = [], calcResults = {}) {
 
 /**
  * Groups strictly canvas-driven BOM items by component family into official utility
- * lettered rows (`a. 6" 150# Insulating Joint (2 NOS)`, `b. 4" 150# ...`) split
- * cleanly into left (01–06) and right (07–12+) columns.
+ * lettered rows, filtered by `selectedBomKeys` (when provided) and balanced across
+ * 2 columns by visual line height weight so zero rows clip on Page 1.
  */
 export function buildOfficialBomColumns(
   nodes = [],
   edges = [],
   sensingLineFactor = 10,
-  sensingLineInches = null
+  sensingLineInches = null,
+  selectedBomKeys = null
 ) {
   const aggregated = aggregateCanvasBom(
     nodes,
@@ -124,44 +129,16 @@ export function buildOfficialBomColumns(
     sensingLineFactor,
     sensingLineInches
   );
-  const familyOrder = [];
-  const byFamily = new Map();
-
-  for (const item of aggregated.items) {
-    const fam = item.groupType || item.key;
-    if (!byFamily.has(fam)) {
-      byFamily.set(fam, []);
-      familyOrder.push(fam);
-    }
-    byFamily.get(fam).push(item);
-  }
-
-  const grouped = familyOrder.map((fam, idx) => {
-    const list = byFamily.get(fam);
-    const itemNo = String(idx + 1).padStart(2, '0');
-    const lines = list.map((it, subIdx) => {
-      const qtyUnit =
-        it.customUnit === 'METER'
-          ? `${it.qty} METER`
-          : it.qty === 1
-          ? '1 NO'
-          : `${it.qty} NOS`;
-      const baseDesc = it.officialName || `${it.spec} ${it.name}`;
-      const prefix = `${String.fromCharCode(97 + subIdx)}. `;
-      return `${prefix}${baseDesc} (${qtyUnit})`;
-    });
-    return { itemNo, lines };
-  });
-
-  // Match official BGDCL sheet: 01-06 on left, 07-12+ on right (or balanced split if >12)
-  const splitIndex = grouped.length <= 12 ? Math.min(6, Math.ceil(grouped.length / 2)) : Math.ceil(grouped.length / 2);
-  const left = grouped.slice(0, splitIndex);
-  const right = grouped.slice(splitIndex);
+  const activeKeySet = resolveActiveSelectedBomKeySet(
+    aggregated.items,
+    selectedBomKeys
+  );
+  const balanced = buildBalancedPage1BomLayout(aggregated.items, activeKeySet);
 
   return {
-    left,
-    right,
-    totalGroups: grouped.length,
+    ...balanced,
+    allItems: aggregated.items,
+    activeKeySet,
     uniqueCount: aggregated.uniqueCount,
     totalQty: aggregated.totalQty,
   };
@@ -273,6 +250,7 @@ export function getPrintSheetCss(paperSize = 'A4') {
   const sheetW = isA3 ? '408mm' : '287mm';
   const sheetH = isA3 ? '285mm' : '198mm';
   const scaleFactor = isA3 ? 1.25 : 1;
+  const itemNoColW = isA3 ? '68px' : '54px';
 
   return `
     @page {
@@ -350,8 +328,17 @@ export function getPrintSheetCss(paperSize = 'A4') {
 
     .pdf-sheet-stage {
       display: flex;
-      justify-content: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
       padding: 18px;
+    }
+
+    .bgdcl-print-bundle {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      align-items: center;
     }
 
     /* Official 4-zone BGDCL CAD Sheet (1169 x 827 ratio) */
@@ -369,8 +356,8 @@ export function getPrintSheetCss(paperSize = 'A4') {
     }
 
     .bgdcl-top-zone {
-      flex: 0 0 73%;
-      height: 73%;
+      flex: 0 0 71%;
+      height: 71%;
       min-height: 0;
       display: flex;
       border-bottom: 1.5px solid #000000;
@@ -380,7 +367,7 @@ export function getPrintSheetCss(paperSize = 'A4') {
       width: 78%;
       height: 100%;
       border-right: 1.5px solid #000000;
-      padding: 4mm;
+      padding: 3.5mm;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -393,17 +380,17 @@ export function getPrintSheetCss(paperSize = 'A4') {
       height: 100%;
       display: flex;
       flex-direction: column;
-      font-size: ${(7.3 * scaleFactor).toFixed(2)}pt;
-      line-height: 1.26;
+      font-size: ${(7.2 * scaleFactor).toFixed(2)}pt;
+      line-height: 1.24;
     }
 
     .bgdcl-param-cell {
-      padding: 1.9mm 2.3mm;
+      padding: 1.6mm 2.2mm;
       border-bottom: 1px solid #000000;
     }
     .bgdcl-param-header {
       font-weight: 700;
-      font-size: ${(7.6 * scaleFactor).toFixed(2)}pt;
+      font-size: ${(7.5 * scaleFactor).toFixed(2)}pt;
       letter-spacing: 0.12px;
     }
     .bgdcl-param-label {
@@ -415,9 +402,9 @@ export function getPrintSheetCss(paperSize = 'A4') {
       border-bottom: 1px solid #000000;
     }
     .bgdcl-param-split > div {
-      padding: 1.8mm 2mm;
-      font-size: ${(6.7 * scaleFactor).toFixed(2)}pt;
-      line-height: 1.24;
+      padding: 1.5mm 2mm;
+      font-size: ${(6.6 * scaleFactor).toFixed(2)}pt;
+      line-height: 1.22;
     }
     .bgdcl-param-split > div:first-child {
       border-right: 1px solid #000000;
@@ -425,7 +412,7 @@ export function getPrintSheetCss(paperSize = 'A4') {
 
     .bgdcl-sign-box {
       flex: 1 1 0;
-      min-height: 14mm;
+      min-height: 12mm;
       display: flex;
       flex-direction: column;
       border-bottom: 1px solid #000000;
@@ -434,24 +421,24 @@ export function getPrintSheetCss(paperSize = 'A4') {
       border-bottom: none;
     }
     .bgdcl-sign-label {
-      padding: 1mm 2.3mm;
+      padding: 0.9mm 2.2mm;
       border-bottom: 1px solid #000000;
       font-weight: 600;
-      font-size: ${(7 * scaleFactor).toFixed(2)}pt;
+      font-size: ${(6.9 * scaleFactor).toFixed(2)}pt;
     }
     .bgdcl-sign-body {
       flex: 1;
       display: flex;
       align-items: flex-end;
-      padding: 1mm 2.3mm;
-      font-size: ${(7 * scaleFactor).toFixed(2)}pt;
+      padding: 0.9mm 2.2mm;
+      font-size: ${(6.9 * scaleFactor).toFixed(2)}pt;
       color: #111111;
     }
 
-    /* BOTTOM ZONE (27% height): 69% BOM + 31% Title Block */
+    /* BOTTOM ZONE (29% height): 69% Balanced 2-Col BOM + 31% Title Block */
     .bgdcl-bottom-zone {
-      flex: 0 0 27%;
-      height: 27%;
+      flex: 0 0 29%;
+      height: 29%;
       min-height: 0;
       display: flex;
     }
@@ -462,74 +449,249 @@ export function getPrintSheetCss(paperSize = 'A4') {
       border-right: 1.5px solid #000000;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
     }
 
     .bgdcl-bom-title {
       text-align: center;
       font-weight: 600;
-      font-size: ${(8.3 * scaleFactor).toFixed(2)}pt;
-      padding: 1.1mm 2mm;
+      font-size: ${(8.2 * scaleFactor).toFixed(2)}pt;
+      padding: 1mm 2mm;
       border-bottom: 1px solid #000000;
       letter-spacing: 0.15px;
+      flex-shrink: 0;
     }
 
-    .bgdcl-bom-wrap {
+    .bgdcl-bom-cols {
       flex: 1;
       min-height: 0;
-      overflow: hidden;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
     }
 
-    table.bgdcl-bom-table {
-      width: 100%;
+    .bgdcl-bom-col {
+      position: relative;
       height: 100%;
-      border-collapse: collapse;
-      table-layout: fixed;
-      font-size: ${(6.7 * scaleFactor).toFixed(2)}pt;
-      line-height: 1.22;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
     }
-    table.bgdcl-bom-table th {
+    .bgdcl-bom-col:first-child {
+      border-right: 1px solid #000000;
+    }
+
+    /* Full-height structural vertical divider between ITEM NO and ITEM DESCRIPTION */
+    .bgdcl-bom-vline {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: ${itemNoColW};
+      width: 1px;
+      background: #000000;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .bgdcl-bom-head-row {
+      display: grid;
+      grid-template-columns: ${itemNoColW} 1fr;
+      border-bottom: 1px solid #000000;
+      flex-shrink: 0;
       font-weight: 600;
       font-size: ${(6.8 * scaleFactor).toFixed(2)}pt;
-      padding: 1mm 1.6mm;
-      border-bottom: 1px solid #000000;
-      border-right: 1px solid #000000;
-      text-align: left;
     }
-    table.bgdcl-bom-table th.col-no {
-      width: 7.5%;
+    .bgdcl-bom-head-no {
+      padding: 0.9mm 1mm;
       text-align: center;
+      white-space: nowrap;
     }
-    table.bgdcl-bom-table th.col-desc {
-      width: 42.5%;
+    .bgdcl-bom-head-desc {
+      padding: 0.9mm 2mm 0.9mm 2.2mm;
+      text-align: left;
+      white-space: nowrap;
     }
-    table.bgdcl-bom-table th:last-child {
-      border-right: none;
+
+    .bgdcl-bom-rows {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
     }
-    table.bgdcl-bom-table td {
-      padding: 0.85mm 1.6mm;
-      vertical-align: top;
-      border-right: 1px solid #000000;
+
+    .bgdcl-bom-row {
+      display: grid;
+      grid-template-columns: ${itemNoColW} 1fr;
+      align-items: start;
     }
-    table.bgdcl-bom-table td:last-child {
-      border-right: none;
-    }
-    table.bgdcl-bom-table td.bom-no {
+
+    .bgdcl-bom-no {
       text-align: center;
       font-weight: 600;
       white-space: nowrap;
     }
-    table.bgdcl-bom-table td.bom-desc div {
+
+    .bgdcl-bom-desc {
+      min-width: 0;
+      padding-left: 6px !important;
+      padding-right: 4px !important;
+    }
+    .bgdcl-bom-desc div {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    table.bgdcl-bom-table td.bom-empty {
-      text-align: center;
-      vertical-align: middle;
+
+    .bgdcl-bom-footnote {
+      flex-shrink: 0;
+      border-top: 1px solid #000000;
+      padding: 4px 8px;
+      display: flex;
+      align-items: center;
+      font-size: ${(6.2 * scaleFactor).toFixed(2)}pt;
+      line-height: 1.25;
+      color: #222222;
       font-style: italic;
-      padding: 6mm 4mm;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* PAGE 2+ COMPLETE BILL OF MATERIALS ANNEXURE */
+    .bgdcl-annex-sheet {
+      width: ${sheetW};
+      min-height: ${sheetH};
+      background: #FFFFFF;
+      color: #000000;
+      border: 1.8px solid #000000;
+      display: flex;
+      flex-direction: column;
+      font-family: Arial, Helvetica, 'Liberation Sans', sans-serif;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22);
+      page-break-before: always;
+      break-before: page;
+    }
+
+    .bgdcl-annex-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: stretch;
+      border-bottom: 1.5px solid #000000;
+    }
+
+    .bgdcl-annex-brand {
+      flex: 1;
+      padding: 2.5mm 3.5mm;
+      border-right: 1.5px solid #000000;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.8mm;
+    }
+    .bgdcl-annex-company {
+      font-weight: 700;
+      font-size: ${(10.5 * scaleFactor).toFixed(2)}pt;
+      letter-spacing: 0.2px;
+    }
+    .bgdcl-annex-title {
+      font-weight: 600;
+      font-size: ${(8.2 * scaleFactor).toFixed(2)}pt;
+      letter-spacing: 0.15px;
+    }
+
+    .bgdcl-annex-meta {
+      width: 34%;
+      display: grid;
+      grid-template-columns: 35% 65%;
+      font-size: ${(7.2 * scaleFactor).toFixed(2)}pt;
+    }
+    .bgdcl-annex-meta > div {
+      padding: 1.1mm 2mm;
+      border-bottom: 1px solid #000000;
+      border-right: 1px solid #000000;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bgdcl-annex-meta > div:nth-child(2n) {
       border-right: none;
+    }
+    .bgdcl-annex-meta > div:nth-last-child(-n+2) {
+      border-bottom: none;
+    }
+    .bgdcl-annex-meta .k {
+      font-weight: 600;
+    }
+
+    .bgdcl-annex-body {
+      flex: 1;
+      padding: 3mm 3.5mm;
+    }
+
+    table.bgdcl-full-bom-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: ${(7.4 * scaleFactor).toFixed(2)}pt;
+      line-height: 1.28;
+    }
+    table.bgdcl-full-bom-table thead {
+      display: table-header-group;
+    }
+    table.bgdcl-full-bom-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    table.bgdcl-full-bom-table th {
+      font-weight: 700;
+      font-size: ${(7.2 * scaleFactor).toFixed(2)}pt;
+      text-align: left;
+      padding: 1.4mm 2mm;
+      border: 1px solid #000000;
+      background: #F3F4F6;
+    }
+    table.bgdcl-full-bom-table td {
+      padding: 1.2mm 2mm;
+      border: 1px solid #000000;
+      vertical-align: middle;
+    }
+    table.bgdcl-full-bom-table td.c-center,
+    table.bgdcl-full-bom-table th.c-center {
+      text-align: center;
+    }
+    table.bgdcl-full-bom-table td.c-qty {
+      text-align: center;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    table.bgdcl-full-bom-table td.c-tag {
+      text-align: center;
+      font-size: ${(6.8 * scaleFactor).toFixed(2)}pt;
+      white-space: nowrap;
+    }
+    table.bgdcl-full-bom-table tr.summary-row td {
+      font-weight: 700;
+      background: #F9FAFB;
+      padding: 1.6mm 2mm;
+    }
+
+    .bgdcl-annex-footer {
+      border-top: 1.5px solid #000000;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      font-size: ${(7 * scaleFactor).toFixed(2)}pt;
+    }
+    .bgdcl-annex-footer > div {
+      padding: 1.8mm 2.2mm;
+      border-right: 1px solid #000000;
+      min-height: 10mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .bgdcl-annex-footer > div:last-child {
+      border-right: none;
+    }
+    .bgdcl-annex-footer .fk {
+      font-weight: 700;
+      font-size: ${(6.6 * scaleFactor).toFixed(2)}pt;
     }
 
     /* Official BGDCL Title Block (31% width) */
@@ -636,11 +798,20 @@ export function getPrintSheetCss(paperSize = 'A4') {
         padding: 0;
         display: block;
       }
+      .bgdcl-print-bundle {
+        display: block;
+        gap: 0;
+      }
       .bgdcl-pid-sheet {
         width: 100%;
-        height: ${isA3 ? '284mm' : '199mm'};
+        height: ${isA3 ? '284mm' : '198mm'};
         box-shadow: none;
         page-break-inside: avoid;
+      }
+      .bgdcl-annex-sheet {
+        width: 100%;
+        min-height: ${isA3 ? '284mm' : '198mm'};
+        box-shadow: none;
       }
     }
   `;

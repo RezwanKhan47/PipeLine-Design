@@ -4,6 +4,7 @@ import { SAMPLE_PRESETS } from '../catalogs/cmsCatalog.js';
 import { getBrandById, getModelById } from '../catalogs/regulatorCatalog.js';
 import { runFullCalculation } from '../engine/calcEngine.js';
 import { generateBom } from '../engine/bomGenerator.js';
+import { getDefaultSelectedBomKeys } from '../engine/canvasBomAggregator.js';
 import { buildAutoLayoutGraph } from '../simulator/autoLayout.js';
 import { validateCircuit } from '../simulator/circuitValidator.js';
 import { solvePidPhysics } from '../simulator/flowSolver.js';
@@ -32,8 +33,112 @@ function cloneGraph(nodes, edges) {
     edges: edges.map((e) => ({
       ...e,
       waypoints: Array.isArray(e.waypoints) ? e.waypoints.map((w) => ({ ...w })) : [],
+      sourceTap: e.sourceTap ? { ...e.sourceTap } : null,
     })),
   };
+}
+
+function incrementTagLabel(label, existingLabelsSet) {
+  if (!label || typeof label !== 'string') return label;
+  const match = label.match(/^(.*?)(\d+)$/);
+  if (!match) return label;
+  const prefix = match[1];
+  let num = parseInt(match[2], 10) + 1;
+  let candidate = `${prefix}${num}`;
+  while (existingLabelsSet.has(candidate)) {
+    num += 1;
+    candidate = `${prefix}${num}`;
+  }
+  existingLabelsSet.add(candidate);
+  return candidate;
+}
+
+function buildDuplicatedSubgraph(
+  sourceNodes,
+  sourceEdges,
+  allExistingNodes,
+  offset = { x: 40, y: 40 }
+) {
+  const dx = Math.round(offset?.x || 0);
+  const dy = Math.round(offset?.y || 0);
+  const existingLabels = new Set(allExistingNodes.map((n) => n.label).filter(Boolean));
+  const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const nodeIdMap = new Map();
+  const clonedNodes = sourceNodes.map((n, idx) => {
+    const newId = `${n.type}-${stamp}-${idx}`;
+    nodeIdMap.set(n.id, newId);
+    const nextLabel = incrementTagLabel(n.label, existingLabels);
+    return {
+      ...n,
+      id: newId,
+      label: nextLabel,
+      x: Math.round((Number(n.x) || 0) + dx),
+      y: Math.round((Number(n.y) || 0) + dy),
+      tapX: n.tapX !== undefined ? Math.round(n.tapX + dx) : undefined,
+      tapY: n.tapY !== undefined ? Math.round(n.tapY + dy) : undefined,
+    };
+  });
+
+  // First clone regular node-to-node internal edges whose BOTH endpoints are in sourceNodes
+  const edgeIdMap = new Map();
+  const clonedEdges = [];
+
+  sourceEdges.forEach((e, idx) => {
+    if (e.sourceTap?.edgeId) return;
+    const srcId = e.sourceNodeId || e.from;
+    const dstId = e.targetNodeId || e.to;
+    if (!nodeIdMap.has(srcId) || !nodeIdMap.has(dstId)) return;
+
+    const newEdgeId = `${e.wireType === 'sensing' ? 's' : 'w'}-${stamp}-${idx}`;
+    edgeIdMap.set(e.id, newEdgeId);
+    const mappedSrc = nodeIdMap.get(srcId);
+    const mappedDst = nodeIdMap.get(dstId);
+    clonedEdges.push({
+      ...e,
+      id: newEdgeId,
+      from: mappedSrc,
+      to: mappedDst,
+      sourceNodeId: mappedSrc,
+      targetNodeId: mappedDst,
+      sourceTap: null,
+      waypoints: Array.isArray(e.waypoints)
+        ? e.waypoints.map((w) => ({
+            x: Math.round(w.x + dx),
+            y: Math.round(w.y + dy),
+          }))
+        : [],
+    });
+  });
+
+  // Next clone pipe-tap sensing edges whose host edge AND target node were both cloned
+  sourceEdges.forEach((e, idx) => {
+    if (!e.sourceTap?.edgeId) return;
+    const dstId = e.targetNodeId || e.to;
+    if (!edgeIdMap.has(e.sourceTap.edgeId) || !nodeIdMap.has(dstId)) return;
+
+    const newEdgeId = `s-${stamp}-tap-${idx}`;
+    edgeIdMap.set(e.id, newEdgeId);
+    const mappedHostEdgeId = edgeIdMap.get(e.sourceTap.edgeId);
+    const mappedDst = nodeIdMap.get(dstId);
+    clonedEdges.push({
+      ...e,
+      id: newEdgeId,
+      from: mappedHostEdgeId,
+      to: mappedDst,
+      sourceNodeId: null,
+      targetNodeId: mappedDst,
+      sourceTap: { ...e.sourceTap, edgeId: mappedHostEdgeId },
+      waypoints: Array.isArray(e.waypoints)
+        ? e.waypoints.map((w) => ({
+            x: Math.round(w.x + dx),
+            y: Math.round(w.y + dy),
+          }))
+        : [],
+    });
+  });
+
+  return { clonedNodes, clonedEdges, nodeIdMap, edgeIdMap };
 }
 
 const initialBase = {
@@ -73,6 +178,8 @@ export const useCmsStore = create(
       theme: 'light',
       ...initialBase,
       pdfMetadata: { ...defaultPdfMetadata },
+      pdfSelectedBomKeys: null, // null = smart default; string[] = explicit user selection
+      includeFullBomPage: true,
       calcResults: initialDerived.calcResults,
       bom: [],
 
@@ -129,6 +236,29 @@ export const useCmsStore = create(
           },
         })),
 
+      togglePdfBomKey: (key, currentAllItems = []) =>
+        set((state) => {
+          const baseKeys =
+            state.pdfSelectedBomKeys === null || state.pdfSelectedBomKeys === undefined
+              ? getDefaultSelectedBomKeys(currentAllItems)
+              : state.pdfSelectedBomKeys;
+          const exists = baseKeys.includes(key);
+          const next = exists
+            ? baseKeys.filter((k) => k !== key)
+            : [...baseKeys, key];
+          return { pdfSelectedBomKeys: next };
+        }),
+
+      setPdfBomKeys: (keysArray) =>
+        set({
+          pdfSelectedBomKeys: Array.isArray(keysArray)
+            ? Array.from(new Set(keysArray))
+            : [],
+        }),
+
+      setIncludeFullBomPage: (bool) =>
+        set({ includeFullBomPage: Boolean(bool) }),
+
       setDefaultSensingConfig: (patch) =>
         set((state) => ({
           defaultSensingSize: patch.sensingSize ?? state.defaultSensingSize,
@@ -153,7 +283,19 @@ export const useCmsStore = create(
             constants.meterLinePressurePsig = reqPressure;
           }
           const next = { ...state, reqPressure, constants };
-          return { reqPressure, constants, ...computeDerived(next) };
+          const derived = computeDerived(next);
+          const meterRuns = state.meterRuns.map((r, idx) => {
+            const calcRun = derived.calcResults.meterSizing.runs[idx];
+            if (
+              r.selectedMeterPipeSize != null &&
+              calcRun &&
+              !calcRun.availableSizes.includes(Number(r.selectedMeterPipeSize))
+            ) {
+              return { ...r, selectedMeterPipeSize: null };
+            }
+            return r;
+          });
+          return { reqPressure, constants, meterRuns, ...derived };
         }),
 
       addMeterRun: () =>
@@ -165,6 +307,7 @@ export const useCmsStore = create(
             flow: 100,
             customLinePressurePsig: null,
             customPressureFactor: null,
+            selectedMeterPipeSize: null,
           };
           const meterRuns = [...state.meterRuns, newRun];
           const next = { ...state, meterRuns };
@@ -173,8 +316,34 @@ export const useCmsStore = create(
 
       updateMeterRun: (id, patch) =>
         set((state) => {
-          const meterRuns = state.meterRuns.map((r) =>
+          let meterRuns = state.meterRuns.map((r) =>
             r.id === id ? { ...r, ...patch } : r
+          );
+          const next = { ...state, meterRuns };
+          const derived = computeDerived(next);
+          // Auto-reset stale selectedMeterPipeSize if G-rating shifted and saved size is no longer valid
+          meterRuns = meterRuns.map((r, idx) => {
+            const calcRun = derived.calcResults.meterSizing.runs[idx];
+            if (
+              r.selectedMeterPipeSize != null &&
+              calcRun &&
+              !calcRun.availableSizes.includes(Number(r.selectedMeterPipeSize))
+            ) {
+              return { ...r, selectedMeterPipeSize: null };
+            }
+            return r;
+          });
+          return { meterRuns, ...derived };
+        }),
+
+      setRunMeterPipeSize: (runId, sizeInch) =>
+        set((state) => {
+          const parsed =
+            sizeInch === null || sizeInch === undefined || sizeInch === ''
+              ? null
+              : Number(sizeInch);
+          const meterRuns = state.meterRuns.map((r) =>
+            r.id === runId ? { ...r, selectedMeterPipeSize: parsed } : r
           );
           const next = { ...state, meterRuns };
           return { meterRuns, ...computeDerived(next) };
@@ -322,6 +491,7 @@ export const useCmsStore = create(
               ...r,
               customLinePressurePsig: null,
               customPressureFactor: null,
+              selectedMeterPipeSize: null,
             })),
             constants: {
               ...preset.constants,
@@ -498,22 +668,55 @@ export const useCmsStore = create(
             }
             if (n.type === 'tm' && runs[tmIdx]) {
               const run = runs[tmIdx++];
+              const mSize = run.selectedPipeSize ?? run.selectedMeter.nominalSize;
+              const gSize = run.selectedMeter.gSize;
               return {
                 ...n,
-                nominalSize: run.selectedMeter.nominalSize,
-                gSize: run.selectedMeter.gSize,
+                nominalSize: mSize,
+                sizeOption: `${mSize}"`,
+                gSize,
+                label: `${mSize}" ${gSize} + EVC`,
                 designStdFlow: run.stdFlowM3Hr,
                 designLineFlow: run.equivalentLineFlow,
+                beforeInches: run.before3DInch ?? run.beforeInches,
+                afterInches: run.after5DInch ?? run.afterInches,
               };
+            }
+            if (n.type === 'bv' && n.runId) {
+              const matchedRun = runs.find((r) => r.id === n.runId);
+              if (matchedRun) {
+                const mSize =
+                  matchedRun.selectedPipeSize ?? matchedRun.selectedMeter.nominalSize;
+                const suffix = (n.label || '').match(/BV-\d+$/)?.[0] || 'BV';
+                return {
+                  ...n,
+                  nominalSize: mSize,
+                  sizeOption: `${mSize}"`,
+                  label: `${mSize}" ${suffix}`,
+                };
+              }
             }
             if (n.type === 'outlet' && runs[outletIdx]) {
               const run = runs[outletIdx++];
+              const mSize = run.selectedPipeSize ?? run.selectedMeter.nominalSize;
               return {
                 ...n,
+                nominalSize: mSize,
+                sizeOption: `${mSize}"`,
+                sublabel: `${mSize}" ANSI 150#`,
                 designStdFlow: run.stdFlowM3Hr,
               };
             }
             return n;
+          });
+
+          const updatedEdges = state.sim.edges.map((e) => {
+            if (!e.runId || e.wireType === 'sensing' || e.kind === 'sensing') return e;
+            const matchedRun = runs.find((r) => r.id === e.runId);
+            if (!matchedRun) return e;
+            const mSize =
+              matchedRun.selectedPipeSize ?? matchedRun.selectedMeter.nominalSize;
+            return { ...e, nominalSize: mSize, pipeSizeInch: mSize };
           });
 
           return {
@@ -522,6 +725,7 @@ export const useCmsStore = create(
             sim: {
               ...state.sim,
               nodes: updatedNodes,
+              edges: updatedEdges,
               inletPressure: state.sourcePressure,
               setpoint: state.reqPressure,
               tripLimit: Math.max(22, state.reqPressure + 7),
@@ -758,7 +962,11 @@ export const useCmsStore = create(
       toggleSsv: () =>
         set((state) => {
           const { ssvTripped, setpoint, tripLimit } = state.sim;
-          const nextTripped = !ssvTripped;
+          const anyRegSsvTripped = state.sim.nodes.some(
+            (n) => n.type === 'reg_ssv' && n.ssvTripped
+          );
+          const currentlyTripped = ssvTripped || anyRegSsvTripped;
+          const nextTripped = !currentlyTripped;
           const nextSetpoint =
             !nextTripped && setpoint >= tripLimit
               ? state.reqPressure
@@ -768,11 +976,14 @@ export const useCmsStore = create(
               ...state.sim,
               ssvTripped: nextTripped,
               setpoint: nextSetpoint,
+              nodes: state.sim.nodes.map((n) =>
+                n.type === 'reg_ssv' ? { ...n, ssvTripped: nextTripped } : n
+              ),
             },
           };
         }),
 
-      moveNodes: (positionsById) =>
+      moveNodes: (positionsById, edgeWaypointsById = null) =>
         set((state) => ({
           sim: {
             ...state.sim,
@@ -787,8 +998,105 @@ export const useCmsStore = create(
                 tapX: n.tapX !== undefined ? Math.round(pos.x) : undefined,
               };
             }),
+            edges: edgeWaypointsById
+              ? state.sim.edges.map((e) =>
+                  edgeWaypointsById[e.id]
+                    ? { ...e, waypoints: edgeWaypointsById[e.id] }
+                    : e
+                )
+              : state.sim.edges,
           },
         })),
+
+      duplicateSelection: (
+        nodeIds,
+        offset = { x: 40, y: 40 },
+        options = { pushHistory: true }
+      ) => {
+        const state = get();
+        const idSet = new Set(nodeIds || []);
+        if (idSet.size === 0) return { clonedNodes: [], clonedEdges: [] };
+
+        const sourceNodes = state.sim.nodes.filter((n) => idSet.has(n.id));
+        if (sourceNodes.length === 0) return { clonedNodes: [], clonedEdges: [] };
+
+        const { clonedNodes, clonedEdges } = buildDuplicatedSubgraph(
+          sourceNodes,
+          state.sim.edges,
+          state.sim.nodes,
+          offset
+        );
+
+        const nextNodes = [...state.sim.nodes, ...clonedNodes];
+        const nextEdges = [...state.sim.edges, ...clonedEdges];
+        const clonedIds = clonedNodes.map((n) => n.id);
+
+        const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+        const nextHistory =
+          options?.pushHistory !== false
+            ? { past: [...state.history.past, snap].slice(-MAX_HISTORY), future: [] }
+            : state.history;
+
+        set({
+          bom: generateBom(state.calcResults, nextNodes),
+          history: nextHistory,
+          sim: {
+            ...state.sim,
+            isCanvasDirty: true,
+            validationResult: null,
+            nodes: nextNodes,
+            edges: nextEdges,
+            selectedNodeIds: clonedIds,
+            selectedNodeId: clonedIds[clonedIds.length - 1] || null,
+            selectedEdgeId: null,
+          },
+        });
+
+        return { clonedNodes, clonedEdges };
+      },
+
+      pasteFromSnapshot: (
+        snapshotNodes = [],
+        snapshotEdges = [],
+        offset = { x: 40, y: 40 }
+      ) => {
+        const state = get();
+        if (!Array.isArray(snapshotNodes) || snapshotNodes.length === 0) {
+          return { clonedNodes: [], clonedEdges: [] };
+        }
+
+        const { clonedNodes, clonedEdges } = buildDuplicatedSubgraph(
+          snapshotNodes,
+          snapshotEdges,
+          state.sim.nodes,
+          offset
+        );
+
+        const nextNodes = [...state.sim.nodes, ...clonedNodes];
+        const nextEdges = [...state.sim.edges, ...clonedEdges];
+        const clonedIds = clonedNodes.map((n) => n.id);
+
+        const snap = cloneGraph(state.sim.nodes, state.sim.edges);
+        set({
+          bom: generateBom(state.calcResults, nextNodes),
+          history: {
+            past: [...state.history.past, snap].slice(-MAX_HISTORY),
+            future: [],
+          },
+          sim: {
+            ...state.sim,
+            isCanvasDirty: true,
+            validationResult: null,
+            nodes: nextNodes,
+            edges: nextEdges,
+            selectedNodeIds: clonedIds,
+            selectedNodeId: clonedIds[clonedIds.length - 1] || null,
+            selectedEdgeId: null,
+          },
+        });
+
+        return { clonedNodes, clonedEdges };
+      },
 
       updateNodeProps: (nodeId, patch) =>
         set((state) => {
@@ -890,7 +1198,23 @@ export const useCmsStore = create(
           const isPurge = paletteItem.type === 'purging_point';
           const isOfftake = paletteItem.type === 'offtake_point';
           const isPg = paletteItem.type === 'pg';
-          const isFlangeable = ['bv', 'fs', 'dgf', 'tm', 'meter'].includes(paletteItem.type);
+          const isRv = paletteItem.type === 'rv';
+          const isRegSsv = paletteItem.type === 'reg_ssv';
+          const isFlangeable = [
+            'bv',
+            'fs',
+            'dgf',
+            'tm',
+            'meter',
+            'reg_ssv',
+            'ssv',
+            'reg',
+          ].includes(paletteItem.type);
+
+          const p2Default =
+            state.constants?.regulatorP2Psig ?? state.reqPressure ?? 15;
+          const tripDefault =
+            state.sim?.tripLimit || Math.max(22, p2Default + 7);
 
           const newNode = {
             id,
@@ -906,7 +1230,7 @@ export const useCmsStore = create(
             zone: paletteItem.defaultZone || 'regulated',
             withFlange: isFlangeable ? true : undefined,
             pgSize: isPg ? sizeSpec?.pgSize || '1/2"' : undefined,
-            oletType: isPg || isPurge ? 'TOL' : undefined,
+            oletType: isPg || isPurge || isRv ? 'TOL' : undefined,
             hostPipeDia: isPg ? null : undefined,
             isOpen:
               paletteItem.type === 'bv'
@@ -917,7 +1241,10 @@ export const useCmsStore = create(
             branchFlow: isOfftake ? 0 : undefined,
             designStdFlow: paletteItem.type === 'outlet' ? 150 : undefined,
             designPressure: paletteItem.type === 'drs' ? state.sourcePressure : undefined,
-            setpoint: paletteItem.type === 'reg' ? state.reqPressure : undefined,
+            setpoint: paletteItem.type === 'reg' ? p2Default : undefined,
+            setpointPsig: isRegSsv ? p2Default : undefined,
+            tripLimitPsig: isRegSsv ? tripDefault : undefined,
+            ssvTripped: isRegSsv ? false : undefined,
             maxScale,
             gSize,
           };
@@ -1194,6 +1521,8 @@ export const useCmsStore = create(
             nodes: state.sim.nodes.map((n) =>
               n.type === 'bv'
                 ? { ...n, isOpen: true }
+                : n.type === 'reg_ssv'
+                ? { ...n, ssvTripped: false }
                 : n.type === 'purging_point' || n.type === 'offtake_point'
                 ? { ...n, isOpen: false }
                 : n
@@ -1270,6 +1599,7 @@ export const useCmsStore = create(
           ? persistedState.meterRuns.map((r) => ({
               customLinePressurePsig: null,
               customPressureFactor: null,
+              selectedMeterPipeSize: r.selectedMeterPipeSize ?? r.selectedMeterSize ?? null,
               ...r,
             }))
           : currentState.meterRuns;
@@ -1280,6 +1610,13 @@ export const useCmsStore = create(
             ...defaultPdfMetadata,
             ...(persistedState.pdfMetadata || {}),
           },
+          pdfSelectedBomKeys: Array.isArray(persistedState.pdfSelectedBomKeys)
+            ? persistedState.pdfSelectedBomKeys
+            : null,
+          includeFullBomPage:
+            persistedState.includeFullBomPage === undefined
+              ? true
+              : Boolean(persistedState.includeFullBomPage),
           meterRuns: mergedRuns,
           constants: mergedConstants,
         };
@@ -1294,6 +1631,8 @@ export const useCmsStore = create(
         theme: state.theme,
         projectTitle: state.projectTitle,
         pdfMetadata: state.pdfMetadata,
+        pdfSelectedBomKeys: state.pdfSelectedBomKeys,
+        includeFullBomPage: state.includeFullBomPage,
         sourcePressure: state.sourcePressure,
         reqPressure: state.reqPressure,
         meterRuns: state.meterRuns,

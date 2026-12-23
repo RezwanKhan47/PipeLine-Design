@@ -61,6 +61,12 @@ export const PORT_SPECS = {
     { id: 'sensingTop', x: 0, y: -37, dx: 0, dy: -1, kind: 'sensing' },
     { id: 'sensingBottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'sensing' },
   ],
+  reg_ssv: [
+    { id: 'left', x: -34, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 34, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+    { id: 'sensingTop', x: 0, y: -42, dx: 0, dy: -1, kind: 'sensing' },
+    { id: 'sensingBottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'sensing' },
+  ],
   tee: [
     { id: 'left', x: -16, y: 0, dx: -1, dy: 0, kind: 'pipe' },
     { id: 'right', x: 16, y: 0, dx: 1, dy: 0, kind: 'pipe' },

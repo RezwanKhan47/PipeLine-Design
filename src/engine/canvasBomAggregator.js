@@ -20,6 +20,7 @@ const CATEGORY_ORDER = {
   expander: 6,
   ssv: 7,
   reg: 8,
+  reg_ssv: 8,
   rv: 9,
   tm: 10,
   meter: 10,
@@ -35,7 +36,16 @@ const CATEGORY_ORDER = {
 };
 
 const EXCLUDED_VIRTUAL_TYPES = new Set(['drs', 'outlet']);
-const FLANGEABLE_TYPES = new Set(['bv', 'fs', 'dgf', 'tm', 'meter']);
+const FLANGEABLE_TYPES = new Set([
+  'bv',
+  'fs',
+  'dgf',
+  'tm',
+  'meter',
+  'reg_ssv',
+  'ssv',
+  'reg',
+]);
 const VALID_OLETS = new Set(['TOL', 'WOL', 'SOL']);
 
 export function parseSizeInches(val) {
@@ -250,29 +260,39 @@ function describeNode(node) {
     case 'ssv':
       return {
         groupType: 'ssv',
-        keyExtra: '',
-        name: 'Slam-Shut Safety Valve (SSV)',
-        officialName: `${size} ${ansi} Slam-Shut Valve (SSV)`,
-        spec: `${size} ANSI ${ansi} Overpressure Trip`,
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Slam-Shut Valve (SSV)`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Slam-Shut Valve (SSV)`,
+        spec: `${size} ANSI ${ansi} Overpressure Trip · ${endConnLabel}`,
         rating,
         category: 'Safety',
       };
     case 'reg':
       return {
         groupType: 'reg',
-        keyExtra: node.series || '',
-        name: `Pilot Pressure Regulator${node.brandName ? ` (${node.brandName})` : ''}`,
-        officialName: `${size} ${ansi} Regulator`,
-        spec: `${size} ANSI ${ansi}${node.series ? ` · ${node.series}` : ''}`,
+        keyExtra: `${node.series || ''}|${withFlange ? 'flanged' : 'non-flanged'}`,
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Pilot Regulator${node.brandName ? ` (${node.brandName})` : ''}`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Pilot Regulator`,
+        spec: `${size} ANSI ${ansi}${node.series ? ` · ${node.series}` : ''} · ${endConnLabel}`,
         rating,
         category: 'Regulation',
+      };
+    case 'reg_ssv':
+      return {
+        groupType: 'reg_ssv',
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Regulator with SSV`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Regulator with SSV`,
+        spec: `${size} ANSI ${ansi} Combined Pilot Reg + SSV · ${endConnLabel}`,
+        rating,
+        category: 'Regulation / Safety',
       };
     case 'rv':
       return {
         groupType: 'rv',
         keyExtra: '',
-        name: 'Token Relief Valve (RV)',
-        officialName: `${size} Relief Valve`,
+        name: `${size} ${ansi} Relief Valve (RV)`,
+        officialName: `${size} ${ansi} Relief Valve (RV)`,
         spec: `${size} ANSI ${ansi} Spring-Loaded`,
         rating,
         category: 'Safety',
@@ -497,9 +517,9 @@ export function aggregateCanvasBom(
       addNipple(groups, branchSpec, { nodeId: node.id });
     }
 
-    // Rule 3: Purging Point (`purging_point`) Auto-BOM
+    // Rule 3: Purging Point (`purging_point`) & Relief Valve (`rv`) Auto-BOM
     // Adds: OLET (`${size} ${oletType}`), Nipple (`${size} Nipple`), 1" Flange, 2" Flange, 2" 90° Elbow
-    if (node.type === 'purging_point') {
+    if (node.type === 'purging_point' || node.type === 'rv') {
       const oletType = normalizeOletType(node.oletType);
       addOlet(groups, size, oletType, { nodeId: node.id });
       addNipple(groups, size, { nodeId: node.id });
@@ -693,5 +713,171 @@ export function aggregateCanvasBom(
     uniqueCount: items.length,
     totalQty,
     boundaryCount,
+  };
+}
+
+/**
+ * Core/Major equipment families pre-selected by "Major Only" and by smart default
+ * when total BOM items exceed 12.
+ */
+export const MAJOR_BOM_GROUP_TYPES = new Set([
+  'ij',
+  'bv',
+  'fs',
+  'dgf',
+  'ssv',
+  'reg',
+  'reg_ssv',
+  'rv',
+  'tm',
+  'meter',
+  'pg',
+  'sensing_line',
+]);
+
+/**
+ * Returns true if an aggregated BOM row is considered a core/major component
+ * (excluding secondary auto-accessories such as RF Flanges, OLETs, Nipples,
+ * Elbows, Line Pipes, and auto-derived sensing isolation ball valves).
+ */
+export function isMajorBomItem(item) {
+  if (!item) return false;
+  return MAJOR_BOM_GROUP_TYPES.has(item.groupType) && !item.isAuto;
+}
+
+/**
+ * Smart default selection when `pdfSelectedBomKeys === null`:
+ * - If total items <= 12: select all items.
+ * - If total items > 12: pre-select only core/major equipment so Page 1 stays clean.
+ */
+export function getDefaultSelectedBomKeys(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  if (items.length <= 12) return items.map((i) => i.key);
+  return items.filter(isMajorBomItem).map((i) => i.key);
+}
+
+/**
+ * Returns the keys for the "Major Only" quick preset button regardless of total count.
+ */
+export function getMajorOnlyBomKeys(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  return items.filter(isMajorBomItem).map((i) => i.key);
+}
+
+/**
+ * Resolves the active selected BOM key Set for the current live canvas items:
+ * - When `pdfSelectedBomKeys === null`, applies the smart default.
+ * - When `pdfSelectedBomKeys` is an array, intersects strictly with current live keys
+ *   (ignoring stale keys of deleted components and never silently auto-adding new minor accessories).
+ */
+export function resolveActiveSelectedBomKeySet(items = [], pdfSelectedBomKeys = null) {
+  const validKeys = new Set(items.map((i) => i.key));
+  if (pdfSelectedBomKeys === null || pdfSelectedBomKeys === undefined) {
+    return new Set(getDefaultSelectedBomKeys(items));
+  }
+  const active = new Set();
+  for (const key of pdfSelectedBomKeys) {
+    if (validKeys.has(key)) active.add(key);
+  }
+  return active;
+}
+
+/**
+ * Groups selected BOM items by category (`groupType`), omits empty categories,
+ * dynamically re-numbers sequentially (`01`, `02`... and `a.`, `b.`...), and
+ * balances them across 2 columns by visual line height weight so nothing clips.
+ */
+export function buildBalancedPage1BomLayout(items = [], selectedKeySet = null) {
+  const totalCount = items.length;
+  const filtered = selectedKeySet
+    ? items.filter((item) => selectedKeySet.has(item.key))
+    : items;
+
+  const familyOrder = [];
+  const byFamily = new Map();
+
+  for (const item of filtered) {
+    const fam = item.groupType || item.key;
+    if (!byFamily.has(fam)) {
+      byFamily.set(fam, []);
+      familyOrder.push(fam);
+    }
+    byFamily.get(fam).push(item);
+  }
+
+  const groups = familyOrder.map((fam, idx) => {
+    const list = byFamily.get(fam);
+    const itemNo = String(idx + 1).padStart(2, '0');
+    const lines = list.map((it, subIdx) => {
+      const qtyUnit =
+        it.customUnit === 'METER'
+          ? `${it.qty} METER`
+          : it.qty === 1
+          ? '1 NO'
+          : `${it.qty} NOS`;
+      const baseDesc = it.officialName || `${it.spec} ${it.name}`;
+      const prefix = list.length > 1 ? `${String.fromCharCode(97 + subIdx)}. ` : '';
+      return `${prefix}${baseDesc} (${qtyUnit})`;
+    });
+    const weight = lines.length + 0.35;
+    return { itemNo, groupType: fam, lines, weight };
+  });
+
+  // Visual line-height-balanced 2-column split preserving strict sequential order 01..N
+  let splitIdx = groups.length;
+  let bestDiff = Infinity;
+  const totalWeight = groups.reduce((s, g) => s + g.weight, 0);
+
+  if (groups.length <= 1) {
+    splitIdx = groups.length;
+  } else {
+    let running = 0;
+    for (let i = 1; i < groups.length; i++) {
+      running += groups[i - 1].weight;
+      const rightWeight = totalWeight - running;
+      const diff = Math.abs(running - rightWeight);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        splitIdx = i;
+      }
+    }
+  }
+
+  const left = groups.slice(0, splitIdx);
+  const right = groups.slice(splitIdx);
+
+  const leftWeight = left.reduce((s, g) => s + g.weight, 0);
+  const rightWeight = right.reduce((s, g) => s + g.weight, 0);
+  const leftLines = left.reduce((s, g) => s + g.lines.length, 0);
+  const rightLines = right.reduce((s, g) => s + g.lines.length, 0);
+  const maxColLines = Math.max(leftLines, rightLines);
+  const maxColWeight = Math.max(leftWeight, rightWeight);
+  const totalVisualLines = leftLines + rightLines;
+
+  // Adaptive compact typography tier matching Page 1 BOM box vertical budget
+  let fontProfile;
+  if (maxColWeight <= 10) {
+    fontProfile = { tier: 'normal', fontSizePx: 8.4, lineHeight: 1.32, cellPadY: 1.5 };
+  } else if (maxColWeight <= 13.5) {
+    fontProfile = { tier: 'compact', fontSizePx: 7.4, lineHeight: 1.2, cellPadY: 1.0 };
+  } else {
+    fontProfile = { tier: 'tight', fontSizePx: 6.7, lineHeight: 1.14, cellPadY: 0.65 };
+  }
+
+  const fitsCleanly = maxColWeight <= 15.5 && totalVisualLines <= 26;
+
+  return {
+    left,
+    right,
+    totalGroups: groups.length,
+    selectedCount: filtered.length,
+    totalCount,
+    leftLines,
+    rightLines,
+    maxColLines,
+    maxColWeight: Number(maxColWeight.toFixed(2)),
+    totalVisualLines,
+    fitsCleanly,
+    fontProfile,
   };
 }
