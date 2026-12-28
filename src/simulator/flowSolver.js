@@ -42,6 +42,7 @@ export function solvePidPhysics({
   const isActivelyFlowing = simMode === 'running' && playing;
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edgeMap = new Map(edges.map((e) => [e.id, e]));
 
   const isSensingEdge = (e) => e.wireType === 'sensing' || e.kind === 'sensing';
   const getEdgeEnds = (e) => ({
@@ -52,21 +53,31 @@ export function solvePidPhysics({
   // Undirected adjacency for process pipes so custom user wires work regardless of drag direction
   const processAdj = new Map();
   const tapParentMap = new Map(); // childId -> { parentId, edge }
+  const pipeTapEdgeMap = new Map(); // childId -> { hostEdgeId, edge } for pipe-mounted PG/RV/Purge/Offtake
 
   nodes.forEach((n) => {
     processAdj.set(n.id, []);
   });
 
   const nonSensingEdges = edges.filter((e) => !isSensingEdge(e));
+  const isTapType = (t) =>
+    t === 'pg' || t === 'rv' || t === 'purging_point' || t === 'offtake_point';
 
   nonSensingEdges.forEach((e) => {
+    // Handle pipe-tapped components (mounted directly on top of a host pipeline via sourceTap)
+    if (e.sourceTap?.edgeId) {
+      const targetId = e.targetNodeId || e.to;
+      const targetNode = nodeMap.get(targetId);
+      if (targetNode && isTapType(targetNode.type)) {
+        pipeTapEdgeMap.set(targetNode.id, { hostEdgeId: e.sourceTap.edgeId, edge: e });
+      }
+      return;
+    }
+
     const { u, v } = getEdgeEnds(e);
     const nU = nodeMap.get(u);
     const nV = nodeMap.get(v);
     if (!nU || !nV) return;
-
-    const isTapType = (t) =>
-      t === 'pg' || t === 'rv' || t === 'purging_point' || t === 'offtake_point';
 
     if (isTapType(nV.type) && !isTapType(nU.type)) {
       tapParentMap.set(nV.id, { parentId: nU.id, edge: e });
@@ -163,6 +174,24 @@ export function solvePidPhysics({
   const queue = [];
   const depth = new Map();
 
+  // Helper: resolve whether an edge attaches to a check_valve's 'inlet' (left at 0°) or 'outlet' (right at 0°)
+  const resolveCheckValveSide = (cvNode, edge, neighborNode) => {
+    if (edge) {
+      const { u, v } = getEdgeEnds(edge);
+      const portId = u === cvNode.id ? edge.sourcePort : v === cvNode.id ? edge.targetPort : null;
+      if (portId === 'left') return 'inlet';
+      if (portId === 'right') return 'outlet';
+    }
+    if (neighborNode) {
+      const rad = ((Number(cvNode.rotation) || 0) * Math.PI) / 180;
+      const fwdX = Math.cos(rad);
+      const fwdY = Math.sin(rad);
+      const dot = (neighborNode.x - cvNode.x) * fwdX + (neighborNode.y - cvNode.y) * fwdY;
+      return dot <= 0 ? 'inlet' : 'outlet';
+    }
+    return 'inlet';
+  };
+
   nodes
     .filter((n) => n.type === 'drs')
     .forEach((drs) => {
@@ -172,11 +201,11 @@ export function solvePidPhysics({
       nodeState[drs.id].pressureOut = inletPressure;
       nodeState[drs.id].status = 'optimal';
       nodeState[drs.id].zoneSolved = 'inlet';
-      queue.push({ id: drs.id, pressure: inletPressure, zone: 'inlet', d: 0 });
+      queue.push({ id: drs.id, pressure: inletPressure, zone: 'inlet', d: 0, viaEdge: null, fromId: null });
     });
 
   while (queue.length > 0) {
-    const { id, pressure, zone, d } = queue.shift();
+    const { id, pressure, zone, d, viaEdge, fromId } = queue.shift();
     const node = nodeMap.get(id);
     if (!node) continue;
 
@@ -185,9 +214,49 @@ export function solvePidPhysics({
     st.pressureIn = pressure;
     st.zoneSolved = zone;
 
-    if (node.type === 'bv' && node.isOpen === false) {
+    if (
+      (node.type === 'bv' ||
+        node.type === 'globe_valve' ||
+        node.type === 'butterfly_valve') &&
+      node.isOpen === false
+    ) {
       st.pressureOut = 0;
       st.status = 'isolated';
+      continue;
+    }
+
+    // Directional Non-Return Check Valve: permits inlet -> outlet only; blocks reverse pressure
+    if (node.type === 'check_valve') {
+      const incomingSide = resolveCheckValveSide(node, viaEdge, nodeMap.get(fromId));
+      if (incomingSide === 'outlet') {
+        st.pressureOut = 0;
+        st.reverseBlocked = true;
+        st.status = 'blocked';
+        continue;
+      }
+      st.reverseBlocked = false;
+      st.pressureOut = pressure;
+      st.status = 'optimal';
+      for (const { neighbor, edge } of processAdj.get(id) || []) {
+        if (neighbor === fromId) continue;
+        const outSide = resolveCheckValveSide(node, edge, nodeMap.get(neighbor));
+        if (outSide !== 'outlet') continue;
+        const prevD = depth.get(neighbor);
+        if (prevD === undefined) {
+          depth.set(neighbor, d + 1);
+          upstreamEdges.get(neighbor).push({ parentId: id, edge });
+          queue.push({
+            id: neighbor,
+            pressure,
+            zone,
+            d: d + 1,
+            viaEdge: edge,
+            fromId: id,
+          });
+        } else if (prevD === d + 1) {
+          upstreamEdges.get(neighbor).push({ parentId: id, edge });
+        }
+      }
       continue;
     }
 
@@ -219,7 +288,14 @@ export function solvePidPhysics({
         if (prevD === undefined) {
           depth.set(neighbor, d + 1);
           upstreamEdges.get(neighbor).push({ parentId: id, edge });
-          queue.push({ id: neighbor, pressure: outP, zone: 'regulated', d: d + 1 });
+          queue.push({
+            id: neighbor,
+            pressure: outP,
+            zone: 'regulated',
+            d: d + 1,
+            viaEdge: edge,
+            fromId: id,
+          });
         } else if (prevD === d + 1) {
           upstreamEdges.get(neighbor).push({ parentId: id, edge });
         }
@@ -241,7 +317,14 @@ export function solvePidPhysics({
       if (prevD === undefined) {
         depth.set(neighbor, d + 1);
         upstreamEdges.get(neighbor).push({ parentId: id, edge });
-        queue.push({ id: neighbor, pressure: outP, zone: nextZone, d: d + 1 });
+        queue.push({
+          id: neighbor,
+          pressure: outP,
+          zone: nextZone,
+          d: d + 1,
+          viaEdge: edge,
+          fromId: id,
+        });
       } else if (prevD === d + 1) {
         // Parallel path at same BFS depth
         upstreamEdges.get(neighbor).push({ parentId: id, edge });
@@ -249,17 +332,54 @@ export function solvePidPhysics({
     }
   }
 
+  // Helper to resolve upstream feeding node for both direct-wired and pipe-tapped components
+  const resolveTapParent = (childId) => {
+    const direct = tapParentMap.get(childId);
+    if (direct) return direct;
+
+    const pipeTap = pipeTapEdgeMap.get(childId);
+    if (!pipeTap) return null;
+
+    const hostEdge = edgeMap.get(pipeTap.hostEdgeId);
+    if (!hostEdge) return null;
+
+    const { u: hU, v: hV } = getEdgeEnds(hostEdge);
+    const dU = depth.get(hU);
+    const dV = depth.get(hV);
+
+    let upstreamId = null;
+    if (dU !== undefined && dV !== undefined) {
+      if (dU < dV) upstreamId = hU;
+      else if (dV < dU) upstreamId = hV;
+      else {
+        upstreamId =
+          (nodeState[hU]?.pressureOut || 0) >= (nodeState[hV]?.pressureOut || 0)
+            ? hU
+            : hV;
+      }
+    } else if (dU !== undefined) {
+      upstreamId = hU;
+    } else if (dV !== undefined) {
+      upstreamId = hV;
+    } else {
+      upstreamId = hU || hV || null;
+    }
+
+    if (!upstreamId) return null;
+    return { parentId: upstreamId, hostEdgeId: hostEdge.id, edge: pipeTap.edge };
+  };
+
   // Step 2: Evaluate Purging Points, Offtake Points, Pressure Gauges & Relief Valves
   let anyPurgingUnderPressure = false;
   let purgeDropRatio = 0;
-  const branchDrawSources = []; // { parentId, flowStd, edgeId }
+  const branchDrawSources = []; // { parentId, flowStd, edgeId, hostEdgeId }
 
   // 2A. Purging Points
   nodes
     .filter((n) => n.type === 'purging_point')
     .forEach((purgeNode) => {
       const st = nodeState[purgeNode.id];
-      const conn = tapParentMap.get(purgeNode.id);
+      const conn = resolveTapParent(purgeNode.id);
       const parentSt = conn ? nodeState[conn.parentId] : null;
       const headerP = parentSt && parentSt.pressurized ? parentSt.pressureOut : 0;
       const isOpen = Boolean(purgeNode.isOpen);
@@ -298,6 +418,7 @@ export function solvePidPhysics({
             parentId: conn.parentId,
             flowStd: ventFlow,
             edgeId: conn.edge?.id,
+            hostEdgeId: conn.hostEdgeId || null,
           });
         }
       } else {
@@ -332,7 +453,7 @@ export function solvePidPhysics({
     .filter((n) => n.type === 'offtake_point')
     .forEach((offtakeNode) => {
       const st = nodeState[offtakeNode.id];
-      const conn = tapParentMap.get(offtakeNode.id);
+      const conn = resolveTapParent(offtakeNode.id);
       const parentSt = conn ? nodeState[conn.parentId] : null;
       const headerP = parentSt && parentSt.pressurized ? parentSt.pressureOut : 0;
       const isOpen = Boolean(offtakeNode.isOpen);
@@ -360,6 +481,7 @@ export function solvePidPhysics({
             parentId: conn.parentId,
             flowStd: liveFlow,
             edgeId: conn.edge?.id,
+            hostEdgeId: conn.hostEdgeId || null,
           });
         }
       } else {
@@ -375,23 +497,23 @@ export function solvePidPhysics({
   nodes
     .filter((n) => n.type === 'pg' || n.type === 'rv')
     .forEach((instNode) => {
-      const conn = tapParentMap.get(instNode.id);
+      const conn = resolveTapParent(instNode.id);
       const parentSt = conn ? nodeState[conn.parentId] : null;
       if (!parentSt) return;
       const tSt = nodeState[instNode.id];
-      tSt.pressurized = parentSt.pressurized;
-      tSt.pressureIn = parentSt.pressureOut;
-      tSt.pressureOut = parentSt.pressureOut;
-      tSt.status = parentSt.pressurized ? 'optimal' : 'isolated';
+      tSt.pressurized = parentSt.pressurized && parentSt.pressureOut > 0;
+      tSt.pressureIn = tSt.pressurized ? parentSt.pressureOut : 0;
+      tSt.pressureOut = tSt.pressurized ? parentSt.pressureOut : 0;
+      tSt.status = tSt.pressurized ? 'optimal' : 'isolated';
 
       if (instNode.type === 'rv') {
         const isVenting =
-          parentSt.pressurized &&
+          tSt.pressurized &&
           !effectiveSsvTripped &&
-          parentSt.pressureOut > rvSetPressure &&
-          parentSt.pressureOut < tripLimit;
+          tSt.pressureOut > rvSetPressure &&
+          tSt.pressureOut < tripLimit;
         tSt.venting = isVenting;
-        tSt.status = isVenting ? 'caution' : parentSt.pressurized ? 'optimal' : 'isolated';
+        tSt.status = isVenting ? 'caution' : tSt.pressurized ? 'optimal' : 'isolated';
       }
     });
 
@@ -444,9 +566,12 @@ export function solvePidPhysics({
     backtrackDemand(outlet.id, branchFlow);
   });
 
-  branchDrawSources.forEach(({ parentId, flowStd, edgeId }) => {
+  branchDrawSources.forEach(({ parentId, flowStd, edgeId, hostEdgeId }) => {
     if (edgeId && edgeFlow[edgeId]) {
       edgeFlow[edgeId].flowStd += flowStd;
+    }
+    if (hostEdgeId && edgeFlow[hostEdgeId]) {
+      edgeFlow[hostEdgeId].flowStd += flowStd;
     }
     if (nodeState[parentId]) {
       nodeState[parentId].flowStd += flowStd;
@@ -457,7 +582,10 @@ export function solvePidPhysics({
   // Step 4: Compute EVC line flows, velocities, and live pipe colors
   const anyVenting = nodes.some((n) => n.type === 'rv' && nodeState[n.id].venting);
   const anyClosedInletValve = nodes.some(
-    (n) => n.type === 'bv' && n.zone === 'inlet' && n.isOpen === false
+    (n) =>
+      (n.type === 'bv' || n.type === 'globe_valve' || n.type === 'butterfly_valve') &&
+      n.zone === 'inlet' &&
+      n.isOpen === false
   );
 
   nodes.forEach((n) => {
@@ -508,6 +636,30 @@ export function solvePidPhysics({
         ef.color = '#D97706';
       } else if (branchNode.type === 'offtake_point' && ef.active) {
         ef.color = '#059669';
+      } else {
+        ef.color = '#94A3B8';
+      }
+      return;
+    }
+
+    const instNode =
+      toNode?.type === 'pg' || toNode?.type === 'rv'
+        ? toNode
+        : fromNode?.type === 'pg' || fromNode?.type === 'rv'
+        ? fromNode
+        : null;
+
+    if (instNode) {
+      const iSt = nodeState[instNode.id];
+      ef.pressure = iSt?.pressureIn || 0;
+      ef.active = false;
+      ef.velocityFps = 0;
+      if (instNode.type === 'rv' && iSt?.venting) {
+        ef.color = '#D97706';
+      } else if (iSt?.pressurized) {
+        const hostEdge = e.sourceTap?.edgeId ? edgeMap.get(e.sourceTap.edgeId) : null;
+        const isInletInst = (hostEdge?.zone || e.zone || instNode.zone) === 'inlet';
+        ef.color = isInletInst ? '#2563EB' : '#059669';
       } else {
         ef.color = '#94A3B8';
       }

@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
+import { REGULATOR_BRANDS } from '../../engine/regulatorCatalog';
+import { METER_TYPE_OPTIONS } from '../../engine/meterCatalog';
 
 export default function GivenDataSidebar() {
   const meterRuns = useCmsStore((s) => s.meterRuns);
   const sourcePressure = useCmsStore((s) => s.sourcePressure);
   const reqPressure = useCmsStore((s) => s.reqPressure);
   const constants = useCmsStore((s) => s.constants);
+  const regulatorBrand = useCmsStore((s) => s.regulatorBrand);
   const calcResults = useCmsStore((s) => s.calcResults);
 
   const addMeterRun = useCmsStore((s) => s.addMeterRun);
   const updateMeterRun = useCmsStore((s) => s.updateMeterRun);
+  const setRunMeterType = useCmsStore((s) => s.setRunMeterType);
   const removeMeterRun = useCmsStore((s) => s.removeMeterRun);
   const setSourcePressure = useCmsStore((s) => s.setSourcePressure);
   const setReqPressure = useCmsStore((s) => s.setReqPressure);
+  const setRegulatorBrand = useCmsStore((s) => s.setRegulatorBrand);
   const updateConstant = useCmsStore((s) => s.updateConstant);
   const resetP1ToAuto = useCmsStore((s) => s.resetP1ToAuto);
   const resetP2ToAuto = useCmsStore((s) => s.resetP2ToAuto);
@@ -97,57 +102,94 @@ export default function GivenDataSidebar() {
           </div>
 
           <div id="meter-runs-list" className="flex flex-col gap-sm">
-            {meterRuns.map((run, idx) => (
-              <div
-                key={run.id}
-                className="flex items-center gap-sm bg-surface-container-low border border-outline rounded-sm p-xs pl-sm"
-              >
-                <input
-                  type="text"
-                  value={run.label}
-                  onChange={(e) =>
-                    updateMeterRun(run.id, { label: e.target.value })
-                  }
-                  aria-label={`Run ${idx + 1} label`}
-                  className="w-24 border-0 bg-transparent p-0 font-label text-label-md text-on-surface focus:ring-0"
-                />
-                <div className="flex-1 flex items-center bg-surface border border-outline rounded-xs focus-within:border-primary overflow-hidden">
-                  <input
-                    type="number"
-                    value={run.flow}
-                    min="0"
-                    onChange={(e) =>
-                      updateMeterRun(run.id, {
-                        flow: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    aria-label={`Run ${idx + 1} flow rate`}
-                    className="w-full border-0 bg-transparent px-sm py-xs font-mono text-mono-md text-on-surface text-right tabular-nums focus:ring-0"
-                  />
-                  <span className="font-mono text-mono-sm text-on-surface-variant bg-surface-container px-sm py-xs border-l border-outline">
-                    m³/hr
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={meterRuns.length <= 1}
-                  onClick={() => removeMeterRun(run.id)}
-                  aria-label={`Remove Run ${idx + 1}`}
-                  className={`p-xs transition-colors ${
-                    meterRuns.length <= 1
-                      ? 'text-outline cursor-not-allowed'
-                      : 'text-muted hover:text-error'
-                  }`}
+            {meterRuns.map((run, idx) => {
+              const activeMeterType = run.meterType || 'turbine';
+              return (
+                <div
+                  key={run.id}
+                  className="flex flex-col gap-xs bg-surface-container-low border border-outline rounded-sm p-xs pl-sm"
                 >
-                  <span
-                    className="material-symbols-outlined text-body-md"
-                    aria-hidden="true"
-                  >
-                    close
-                  </span>
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-center gap-sm">
+                    <input
+                      type="text"
+                      value={run.label}
+                      onChange={(e) =>
+                        updateMeterRun(run.id, { label: e.target.value })
+                      }
+                      aria-label={`Run ${idx + 1} label`}
+                      className="w-24 border-0 bg-transparent p-0 font-label text-label-md text-on-surface focus:ring-0"
+                    />
+                    <div className="flex-1 flex items-center bg-surface border border-outline rounded-xs focus-within:border-primary overflow-hidden">
+                      <input
+                        type="number"
+                        value={run.flow}
+                        min="0"
+                        onChange={(e) =>
+                          updateMeterRun(run.id, {
+                            flow: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        aria-label={`Run ${idx + 1} flow rate`}
+                        className="w-full border-0 bg-transparent px-sm py-xs font-mono text-mono-md text-on-surface text-right tabular-nums focus:ring-0"
+                      />
+                      <span className="font-mono text-mono-sm text-on-surface-variant bg-surface-container px-sm py-xs border-l border-outline">
+                        m³/hr
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={meterRuns.length <= 1}
+                      onClick={() => removeMeterRun(run.id)}
+                      aria-label={`Remove Run ${idx + 1}`}
+                      className={`p-xs transition-colors ${
+                        meterRuns.length <= 1
+                          ? 'text-outline cursor-not-allowed'
+                          : 'text-muted hover:text-error'
+                      }`}
+                    >
+                      <span
+                        className="material-symbols-outlined text-body-md"
+                        aria-hidden="true"
+                      >
+                        close
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Per-Run Meter Type Selector: Turbine | Diaphragm | Rotary */}
+                  <div className="flex items-center justify-between gap-xs pr-xs">
+                    <span className="font-label text-[10px] uppercase text-on-surface-variant">
+                      Meter Type
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label={`Run ${idx + 1} meter type`}
+                      className="inline-flex items-center gap-0.5 bg-surface border border-outline rounded-xs p-0.5"
+                    >
+                      {METER_TYPE_OPTIONS.map((opt) => {
+                        const isActive = activeMeterType === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isActive}
+                            onClick={() => setRunMeterType(run.id, opt.id)}
+                            className={`px-1.5 py-0.5 rounded-[2px] font-label text-[10px] transition-colors ${
+                              isActive
+                                ? 'bg-primary text-on-primary font-semibold'
+                                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -397,20 +439,87 @@ export default function GivenDataSidebar() {
                 </div>
               </label>
 
-              <label className="flex flex-col gap-xs">
+              <label className="col-span-2 flex flex-col gap-xs">
                 <span className="font-label text-label-sm text-on-surface-variant">
-                  Valve Coeff. C1
+                  Regulator Brand
                 </span>
-                <div className="flex items-center border border-outline rounded-xs px-sm py-xs focus-within:border-primary">
-                  <input
-                    id="const-c1"
-                    type="number"
-                    value={constants.valveC1}
-                    onChange={(e) => updateConstant('valveC1', e.target.value)}
-                    className="w-full border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
-                  />
-                </div>
+                <select
+                  id="const-regulator-brand"
+                  value={regulatorBrand || 'fisher_ezr'}
+                  onChange={(e) => setRegulatorBrand(e.target.value)}
+                  className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-1 font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
+                >
+                  {REGULATOR_BRANDS.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
               </label>
+
+              <div className="col-span-2 flex flex-col gap-xs">
+                <div className="flex items-center justify-between gap-1">
+                  <label
+                    htmlFor="const-c1"
+                    className="font-label text-label-sm text-on-surface-variant"
+                  >
+                    Valve Coeff. C1
+                  </label>
+                  <div
+                    role="radiogroup"
+                    aria-label="Valve Coeff C1 mode"
+                    className="inline-flex items-center gap-0.5 bg-surface-container-low border border-outline rounded-xs p-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={constants.c1Mode !== 'table'}
+                      onClick={() => updateConstant('c1Mode', 'fixed')}
+                      className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[9px] font-semibold transition-colors ${
+                        constants.c1Mode !== 'table'
+                          ? 'bg-primary text-on-primary'
+                          : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      Fixed
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={constants.c1Mode === 'table'}
+                      onClick={() => updateConstant('c1Mode', 'table')}
+                      className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[9px] font-semibold transition-colors ${
+                        constants.c1Mode === 'table'
+                          ? 'bg-primary text-on-primary'
+                          : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      Table Auto
+                    </button>
+                  </div>
+                </div>
+                {constants.c1Mode === 'table' ? (
+                  <div className="flex items-center justify-between border border-outline rounded-xs px-sm py-xs bg-surface-container-low">
+                    <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                      {calcResults?.regulatorSizing?.modelC1 ?? calcResults?.regulatorSizing?.tableC1 ?? 35}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-label text-[10px] font-semibold">
+                      Auto
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center border border-outline rounded-xs px-sm py-xs focus-within:border-primary">
+                    <input
+                      id="const-c1"
+                      type="number"
+                      step="0.1"
+                      value={constants.valveCoeffC1 ?? constants.valveC1 ?? 35}
+                      onChange={(e) => updateConstant('valveCoeffC1', e.target.value)}
+                      className="w-full border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0 tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
 
               <label className="flex flex-col gap-xs">
                 <span className="font-label text-label-sm text-on-surface-variant">

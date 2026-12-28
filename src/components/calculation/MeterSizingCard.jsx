@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
-import { METER_FAMILY_LABELS } from '../../catalogs/meterCatalog';
+import { METER_TYPE_OPTIONS, formatMeterSizeLabel } from '../../engine/meterCatalog';
 
 function getPfBadge(source) {
   if (source === 'run-custom') {
@@ -49,6 +49,7 @@ export default function MeterSizingCard() {
   const updateConstant = useCmsStore((s) => s.updateConstant);
   const resetMeterLinePToAuto = useCmsStore((s) => s.resetMeterLinePToAuto);
   const updateMeterRun = useCmsStore((s) => s.updateMeterRun);
+  const setRunMeterType = useCmsStore((s) => s.setRunMeterType);
   const setRunMeterPipeSize = useCmsStore((s) => s.setRunMeterPipeSize);
   const { meterSizing } = useCmsStore((s) => s.calcResults);
 
@@ -69,20 +70,21 @@ export default function MeterSizingCard() {
             cyclone
           </span>
           <h2 className="font-headline text-headline-md text-on-surface">
-            3. {METER_FAMILY_LABELS[meterFamily] || 'Turbine Meter'} Sizing (Per Run)
+            3. Meter Sizing (Per Run)
           </h2>
         </div>
 
         <div className="flex items-center gap-md">
           <select
-            aria-label="Meter technology"
+            aria-label="Set all runs meter technology"
+            title="Apply meter technology to all runs"
             value={meterFamily}
             onChange={(e) => setMeterFamily(e.target.value)}
             className="bg-surface-container-low border border-outline rounded-xs pl-3 pr-9 py-1 font-label text-label-sm text-on-surface focus:border-primary focus:ring-0"
           >
-            <option value="turbine">Turbine Meters (Industrial)</option>
-            <option value="rotary">Rotary (RPD) Meters</option>
-            <option value="diaphragm">Diaphragm Meters</option>
+            <option value="turbine">All Runs: Turbine</option>
+            <option value="rotary">All Runs: Rotary</option>
+            <option value="diaphragm">All Runs: Diaphragm</option>
           </select>
           <span className="font-mono text-mono-sm text-on-surface-variant">
             Max Load Factor: {meterSizing.loadFactorPct}%
@@ -213,13 +215,42 @@ export default function MeterSizingCard() {
                 key={run.id}
                 className="border border-outline rounded p-lg flex flex-col gap-md bg-surface"
               >
-                <div className="flex items-center justify-between border-b border-outline pb-sm">
-                  <h3 className="font-headline text-headline-md text-on-surface">
-                    Run {run.index} — {run.label}
-                  </h3>
-                  <span className="font-mono text-mono-md text-primary bg-primary-container px-sm py-xs rounded-xs tabular-nums">
-                    {run.stdFlowM3Hr.toLocaleString()} m³/hr
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-sm border-b border-outline pb-sm">
+                  <div className="flex items-center gap-sm flex-wrap">
+                    <h3 className="font-headline text-headline-md text-on-surface">
+                      Run {run.index} — {run.label}
+                    </h3>
+                    <span className="font-mono text-mono-md text-primary bg-primary-container px-sm py-xs rounded-xs tabular-nums">
+                      {run.stdFlowM3Hr.toLocaleString()} m³/hr
+                    </span>
+                  </div>
+
+                  {/* Bidirectional Per-Run Meter Type Toggle */}
+                  <div
+                    role="radiogroup"
+                    aria-label={`Meter type for Run ${run.index}`}
+                    className="inline-flex items-center gap-0.5 bg-surface-container-low border border-outline rounded-xs p-0.5"
+                  >
+                    {METER_TYPE_OPTIONS.map((opt) => {
+                      const active = (run.meterType || 'turbine') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setRunMeterType(run.id, opt.id)}
+                          className={`px-2 py-0.5 rounded-[2px] font-label text-[11px] transition-colors ${
+                            active
+                              ? 'bg-primary text-on-primary font-semibold'
+                              : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <dl className="grid grid-cols-2 gap-sm">
@@ -354,6 +385,64 @@ export default function MeterSizingCard() {
                   )}
                 </div>
 
+                {/* Capacity Exceeded Warning (Diaphragm/Rotary > 100 m³/hr or Turbine > 6500 m³/hr) */}
+                {run.exceedsTypeCapacity && (
+                  <div
+                    role="alert"
+                    className="rounded-xs border border-amber-300 bg-amber-50 px-sm py-xs flex flex-wrap items-center justify-between gap-xs text-[11px] text-amber-900"
+                  >
+                    <div className="flex items-start gap-xs min-w-0">
+                      <span className="material-symbols-outlined text-body-md text-amber-700 shrink-0">
+                        warning
+                      </span>
+                      <span>
+                        Rec. capacity ({run.recommendedCapacity.toFixed(1)} m³/hr) exceeds max{' '}
+                        {run.selectedMeter.familyLabel} ({run.rating} = {run.maxFlow} m³/hr).
+                        {run.meterType !== 'turbine'
+                          ? ' Switch this run to Turbine or split the load.'
+                          : ' Consider splitting into parallel runs.'}
+                      </span>
+                    </div>
+                    {run.meterType !== 'turbine' && (
+                      <button
+                        type="button"
+                        onClick={() => setRunMeterType(run.id, 'turbine')}
+                        className="px-2 py-0.5 rounded-xs bg-amber-600 text-white hover:bg-amber-700 font-label text-[10px] font-semibold shrink-0 transition-colors"
+                      >
+                        Switch to Turbine
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Low-Flow Tip when Turbine is selected for very low flows (< 16 m³/hr) */}
+                {!run.exceedsTypeCapacity && run.isLowFlowForTurbine && (
+                  <div className="rounded-xs border border-outline bg-surface-container-low px-sm py-xs flex flex-wrap items-center justify-between gap-xs text-[11px] text-on-surface-variant">
+                    <span className="inline-flex items-center gap-xs">
+                      <span className="material-symbols-outlined text-body-sm text-primary">
+                        tips_and_updates
+                      </span>
+                      Low flow detected — Diaphragm or Rotary meter recommended.
+                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setRunMeterType(run.id, 'diaphragm')}
+                        className="px-1.5 py-0.5 rounded-xs border border-outline bg-surface hover:border-primary hover:text-primary font-label text-[10px]"
+                      >
+                        Diaphragm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRunMeterType(run.id, 'rotary')}
+                        className="px-1.5 py-0.5 rounded-xs border border-outline bg-surface hover:border-primary hover:text-primary font-label text-[10px]"
+                      >
+                        Rotary
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Selected Meter Bar: single readout when 1 size, segmented pills when multiple sizes */}
                 {run.availableSizes && run.availableSizes.length > 1 ? (
                   <div className="bg-secondary-container border border-outline rounded-xs p-sm flex flex-wrap items-center justify-between gap-sm">
@@ -362,7 +451,7 @@ export default function MeterSizingCard() {
                         Selected Meter
                       </span>
                       <span className="font-body text-[11px] text-on-secondary-container/75">
-                        {run.availableSizes.length} pipe sizes available
+                        {run.selectedMeter.familyLabel} · {run.availableSizes.length} pipe sizes
                       </span>
                     </div>
 
@@ -375,6 +464,7 @@ export default function MeterSizingCard() {
                         {run.availableSizes.map((sz) => {
                           const isActive = run.selectedPipeSize === sz;
                           const isHeaderMatch = run.headerMatchSize === sz;
+                          const szLabel = formatMeterSizeLabel(sz);
                           return (
                             <button
                               key={sz}
@@ -384,10 +474,10 @@ export default function MeterSizingCard() {
                               onClick={() => setRunMeterPipeSize(run.id, sz)}
                               title={
                                 isHeaderMatch
-                                  ? `Matches ${sz}" Regulator Outlet Header (3D: ${
+                                  ? `Matches ${szLabel} Regulator Outlet Header (3D: ${
                                       sz * run.selectedMeter.straightBeforeD
                                     }", 5D: ${sz * run.selectedMeter.straightAfterD}")`
-                                  : `Select ${sz}" ${run.rating} (3D: ${
+                                  : `Select ${szLabel} ${run.rating} (3D: ${
                                       sz * run.selectedMeter.straightBeforeD
                                     }", 5D: ${sz * run.selectedMeter.straightAfterD}")`
                               }
@@ -397,7 +487,7 @@ export default function MeterSizingCard() {
                                   : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50 font-mono dark:bg-surface dark:text-emerald-300 dark:border-emerald-800'
                               }`}
                             >
-                              <span>{`${sz}" ${run.rating}`}</span>
+                              <span>{`${szLabel} ${run.rating}`}</span>
                               {isHeaderMatch && (
                                 <span
                                   className={`px-1 py-0 rounded-[2px] font-label text-[9px] leading-tight ${
@@ -406,7 +496,7 @@ export default function MeterSizingCard() {
                                       : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
                                   }`}
                                 >
-                                  Matches {sz}&quot; Header
+                                  Matches {szLabel} Header
                                 </span>
                               )}
                             </button>
@@ -414,7 +504,7 @@ export default function MeterSizingCard() {
                         })}
                       </div>
                       <span className="font-mono text-[11px] text-on-secondary-container/80">
-                        ({run.ansiClass})
+                        {run.selectedMeter.familyLabel} ({run.ansiClass})
                       </span>
                     </div>
                   </div>

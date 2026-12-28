@@ -121,19 +121,26 @@ export function buildOfficialBomColumns(
   edges = [],
   sensingLineFactor = 10,
   sensingLineInches = null,
-  selectedBomKeys = null
+  selectedBomKeys = null,
+  bomExtraQtyByKey = {},
+  options = {},
+  customBomItems = []
 ) {
   const aggregated = aggregateCanvasBom(
     nodes,
     edges,
     sensingLineFactor,
-    sensingLineInches
+    sensingLineInches,
+    bomExtraQtyByKey,
+    customBomItems
   );
   const activeKeySet = resolveActiveSelectedBomKeySet(
     aggregated.items,
     selectedBomKeys
   );
-  const balanced = buildBalancedPage1BomLayout(aggregated.items, activeKeySet);
+  const balanced = buildBalancedPage1BomLayout(aggregated.items, activeKeySet, {
+    showSpareTag: options?.showSpareTag !== false,
+  });
 
   return {
     ...balanced,
@@ -141,6 +148,10 @@ export function buildOfficialBomColumns(
     activeKeySet,
     uniqueCount: aggregated.uniqueCount,
     totalQty: aggregated.totalQty,
+    totalCanvasQty: aggregated.totalCanvasQty,
+    totalExtraQty: aggregated.totalExtraQty,
+    totalFinalQty: aggregated.totalFinalQty,
+    adjustedCount: aggregated.adjustedCount,
   };
 }
 
@@ -665,6 +676,17 @@ export function getPrintSheetCss(paperSize = 'A4') {
       text-align: center;
       font-size: ${(6.8 * scaleFactor).toFixed(2)}pt;
       white-space: nowrap;
+    }
+    table.bgdcl-full-bom-table td.c-extra {
+      text-align: center;
+      white-space: nowrap;
+    }
+    table.bgdcl-full-bom-table tr.adjusted-row td {
+      background: #F5F5F5;
+    }
+    table.bgdcl-full-bom-table tr.adjusted-row td.c-extra,
+    table.bgdcl-full-bom-table tr.adjusted-row td.c-order {
+      font-weight: 800;
     }
     table.bgdcl-full-bom-table tr.summary-row td {
       font-weight: 700;

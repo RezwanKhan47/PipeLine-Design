@@ -11,8 +11,103 @@ function sanitizeFilename(name) {
 }
 
 /**
+ * Builds a BOM worksheet with an explicit procurement audit trail:
+ * Design Qty (Canvas) | Extra / Spare Qty | Final Order Qty (=Design + Extra formula) | Status.
+ */
+function buildBomAuditSheet(headerRows, bomItems = [], selectedKeySet = null) {
+  const hasSelection = selectedKeySet instanceof Set;
+  const columns = [
+    'Item No.',
+    'Equipment Description',
+    'Specification',
+    'Rating / Standard',
+    'Design Qty (Canvas)',
+    'Extra / Spare Qty',
+    'Final Order Qty',
+    'Unit',
+    'Category',
+    'Source',
+    'Status',
+    'PDF Page 1',
+  ];
+
+  const dataRows = bomItems.map((b) => {
+    const designQty = Number(b.canvasQty ?? b.qty) || 0;
+    const extraQty = Math.max(0, Math.floor(Number(b.extraQty) || 0));
+    const sourceLabel = b.isCustom ? 'Manual' : b.isAuto ? 'Auto' : 'Canvas';
+    return [
+      b.itemNo,
+      b.name,
+      b.spec,
+      b.rating,
+      designQty,
+      extraQty,
+      designQty + extraQty,
+      b.unit,
+      b.category,
+      sourceLabel,
+      extraQty > 0 ? `Adjusted (+${extraQty} spare)` : 'Exact',
+      !hasSelection || selectedKeySet.has(b.key) ? 'Major' : 'Full Report',
+    ];
+  });
+
+  const headerRowIdx = headerRows.length; // 0-based row index of the column header
+  const firstDataIdx = headerRowIdx + 1;
+  const lastDataIdx = headerRowIdx + dataRows.length;
+  const totalDesign = dataRows.reduce((s, r) => s + r[4], 0);
+  const totalExtra = dataRows.reduce((s, r) => s + r[5], 0);
+
+  const rows = [
+    ...headerRows,
+    columns,
+    ...dataRows,
+    ...(dataRows.length > 0
+      ? [['', 'TOTAL', '', '', totalDesign, totalExtra, totalDesign + totalExtra, '', '', '', '', '']]
+      : []),
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+
+  // Live Excel formulas so the order column always equals Design + Extra after manual edits
+  const enc = (r, c) => XLSX.utils.encode_cell({ r, c });
+  for (let r = firstDataIdx; r <= lastDataIdx; r++) {
+    const cell = ws[enc(r, 6)];
+    if (cell) {
+      cell.t = 'n';
+      cell.f = `${enc(r, 4)}+${enc(r, 5)}`;
+    }
+  }
+  if (dataRows.length > 0) {
+    const totalIdx = lastDataIdx + 1;
+    [4, 5, 6].forEach((c) => {
+      const cell = ws[enc(totalIdx, c)];
+      if (cell) {
+        cell.t = 'n';
+        cell.f = `SUM(${enc(firstDataIdx, c)}:${enc(lastDataIdx, c)})`;
+      }
+    });
+  }
+
+  ws['!cols'] = [
+    { wch: 9 },
+    { wch: 36 },
+    { wch: 38 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 10 },
+    { wch: 18 },
+    { wch: 11 },
+    { wch: 22 },
+    { wch: 12 },
+  ];
+  return { ws, totalDesign, totalExtra };
+}
+
+/**
  * Exports strictly canvas-driven Materials List (BOM) as a dedicated Excel (.xlsx) sheet.
- * Retains 100% of canvas items and tags each row with `PDF Page 1` ("Major" vs "Full Report").
+ * Retains 100% of canvas items, tags each row with `PDF Page 1` ("Major" vs "Full Report"),
+ * and records Design / Extra / Final Order quantities as an auditable procurement trail.
  */
 export function exportCanvasBomToExcel(
   projectTitle,
@@ -20,52 +115,28 @@ export function exportCanvasBomToExcel(
   selectedKeySet = null
 ) {
   const wb = XLSX.utils.book_new();
-  const totalQty = canvasBomItems.reduce((s, r) => s + (Number(r.qty) || 0), 0);
   const hasSelection = selectedKeySet instanceof Set;
   const page1Count = hasSelection
     ? canvasBomItems.filter((b) => selectedKeySet.has(b.key)).length
     : canvasBomItems.length;
+  const totalDesign = canvasBomItems.reduce(
+    (s, r) => s + (Number(r.canvasQty ?? r.qty) || 0),
+    0
+  );
+  const totalExtra = canvasBomItems.reduce((s, r) => s + (Number(r.extraQty) || 0), 0);
 
-  const rows = [
+  const headerRows = [
     ['Natural Gas CMS P&ID — Live Canvas Materials List (BOM)'],
     ['Project Title', projectTitle],
     ['Exported At', new Date().toLocaleString()],
     ['Unique Line Items', canvasBomItems.length],
     ['Page 1 Major BOM Items', page1Count],
-    ['Total Equipment Quantity', `${totalQty} Nos.`],
+    ['Total Design Qty (Canvas)', `${totalDesign} Nos.`],
+    ['Extra / Spare Qty', `+${totalExtra} Nos.`],
+    ['Total Final Order Qty', `${totalDesign + totalExtra} Nos.`],
     [],
-    [
-      'Item No.',
-      'Equipment Description',
-      'Specification',
-      'Rating / Standard',
-      'Qty',
-      'Unit',
-      'Category',
-      'PDF Page 1',
-    ],
-    ...canvasBomItems.map((b) => [
-      b.itemNo,
-      b.name,
-      b.spec,
-      b.rating,
-      b.qty,
-      b.unit,
-      b.category,
-      !hasSelection || selectedKeySet.has(b.key) ? 'Major' : 'Full Report',
-    ]),
   ];
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [
-    { wch: 10 },
-    { wch: 36 },
-    { wch: 38 },
-    { wch: 18 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 20 },
-    { wch: 14 },
-  ];
+  const { ws } = buildBomAuditSheet(headerRows, canvasBomItems, selectedKeySet);
   XLSX.utils.book_append_sheet(wb, ws, 'Canvas Materials List');
   XLSX.writeFile(wb, `${sanitizeFilename(projectTitle)}_canvas_bom.xlsx`);
 }
@@ -104,7 +175,13 @@ export function exportToExcel(
     ['Limiting Gas Velocity', `${inputs.constants.limitingVelocity} ft/sec`],
     ['Safety Margin Factor', `${inputs.constants.safetyMargin}x`],
     ['Natural Gas Specific Gravity', inputs.constants.specificGravity],
-    ['Valve Sizing Coefficient C1', inputs.constants.valveC1],
+    ['Regulator Brand', calcResults.regulatorSizing.brandName || calcResults.regulatorSizing.selectedRegulator.brandName],
+    [
+      'Valve Sizing Coefficient C1',
+      `${calcResults.regulatorSizing.effectiveC1 ?? calcResults.regulatorSizing.c1} (${
+        calcResults.regulatorSizing.c1Mode === 'table' ? 'Table Auto' : 'Fixed'
+      })`,
+    ],
     ['Max Meter Load Factor', `${inputs.constants.maxMeterLoadFactor}%`],
   ];
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
@@ -125,15 +202,22 @@ export function exportToExcel(
     ]),
     [],
     ['REGULATOR SIZING (Cg & SENSING LINE)'],
-    ['Brand', calcResults.regulatorSizing.selectedRegulator.brandName],
-    ['Series / Model', calcResults.regulatorSizing.selectedRegulator.series],
+    ['Regulator Brand', calcResults.regulatorSizing.brandName || calcResults.regulatorSizing.selectedRegulator.brandName],
+    ['Selected Size', `${calcResults.regulatorSizing.selectedSizeInch ?? calcResults.regulatorSizing.selectedRegulator.nominalSize}" (${calcResults.regulatorSizing.selectedRegulator.ansiClass})`],
     ['Inlet Pressure P1', `${calcResults.regulatorSizing.p1Psig} psig (${calcResults.regulatorSizing.p1Psia} psia)`],
     ['Outlet Pressure P2', `${calcResults.regulatorSizing.p2Psig} psig (${calcResults.regulatorSizing.p2Psia} psia)`],
     ['Pressure Drop Ratio (P1-P2)/P1', calcResults.regulatorSizing.dropRatio],
     ['Flow Regime', calcResults.regulatorSizing.flowRegime],
+    [
+      'Active Valve Coeff. C1',
+      `${calcResults.regulatorSizing.effectiveC1 ?? calcResults.regulatorSizing.c1} (${
+        calcResults.regulatorSizing.c1Mode === 'table' ? 'Table Auto' : 'Fixed'
+      } · Table C1 = ${calcResults.regulatorSizing.modelC1 ?? calcResults.regulatorSizing.tableC1})`,
+    ],
     ['Required Cg', calcResults.regulatorSizing.requiredCg],
+    ['Max Cg', calcResults.regulatorSizing.maxCg ?? calcResults.regulatorSizing.selectedRegulator.ratedCg],
+    ['Regulator Load %', `${(calcResults.regulatorSizing.regulatorLoadPct ?? calcResults.regulatorSizing.selectedRegulator.utilizationPct).toFixed(1)}%`],
     ['Selected Regulator Body', calcResults.regulatorSizing.selectedRegulator.displayName],
-    ['Rated Max Cg', calcResults.regulatorSizing.selectedRegulator.ratedCg],
     ['SSV Sensing Line', calcResults.regulatorSizing.sensingLineLabel],
   ];
   const wsSizing = XLSX.utils.aoa_to_sheet(sizingRows);
@@ -150,6 +234,7 @@ export function exportToExcel(
     [
       'Run #',
       'Run Name',
+      'Meter Type',
       'Std Flow (m³/hr)',
       'Line Press. (psia)',
       'Pressure Factor',
@@ -157,12 +242,12 @@ export function exportToExcel(
       'Equiv. Line Flow (m³/hr)',
       'Rec. Capacity (m³/hr)',
       'Selected Meter',
-      'Before (3D)',
-      'After (5D)',
+      'Straight Pipe',
     ],
     ...calcResults.meterSizing.runs.map((r) => [
       r.index,
       r.label,
+      r.selectedMeter?.familyLabel || 'Turbine Meter',
       r.stdFlowM3Hr,
       r.linePressurePsia,
       r.pressureFactor,
@@ -170,8 +255,7 @@ export function exportToExcel(
       r.equivalentLineFlow,
       r.recommendedCapacity,
       r.selectedMeter.displayLabel,
-      `${r.beforeInches}"`,
-      `${r.afterInches}"`,
+      r.straightPipeSummary || `${r.beforeInches}" / ${r.afterInches}"`,
     ]),
   ];
   const wsMeters = XLSX.utils.aoa_to_sheet(meterRows);
@@ -190,42 +274,12 @@ export function exportToExcel(
   ];
   XLSX.utils.book_append_sheet(wb, wsMeters, 'Meter Sizing');
 
-  // Sheet 4: Bill of Materials
-  const hasSelection = selectedKeySet instanceof Set;
-  const bomRows = [
-    ['BILL OF MATERIALS (BOM)'],
-    [
-      'Item No.',
-      'Equipment Description',
-      'Specification',
-      'Rating / Standard',
-      'Qty',
-      'Unit',
-      'Category',
-      'PDF Page 1',
-    ],
-    ...bom.map((b) => [
-      b.itemNo,
-      b.name,
-      b.spec,
-      b.rating,
-      b.qty,
-      b.unit,
-      b.category,
-      !hasSelection || selectedKeySet.has(b.key) ? 'Major' : 'Full Report',
-    ]),
-  ];
-  const wsBom = XLSX.utils.aoa_to_sheet(bomRows);
-  wsBom['!cols'] = [
-    { wch: 10 },
-    { wch: 34 },
-    { wch: 36 },
-    { wch: 18 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 18 },
-    { wch: 14 },
-  ];
+  // Sheet 4: Bill of Materials (Design / Extra / Final Order audit trail)
+  const { ws: wsBom } = buildBomAuditSheet(
+    [['BILL OF MATERIALS (BOM)']],
+    bom,
+    selectedKeySet
+  );
   XLSX.utils.book_append_sheet(wb, wsBom, 'Materials List');
 
   XLSX.writeFile(wb, `${sanitizeFilename(projectTitle)}_cms_report.xlsx`);
@@ -436,15 +490,21 @@ export function exportToDrawio(nodes, edges, projectTitle) {
     drs: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#EFF6FF;strokeColor=#2563EB;fontStyle=1;',
     outlet: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
     bv: 'shape=collate;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#2563EB;',
+    check_valve: 'shape=mxgraph.pid2valves.valve;valveType=check;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;',
+    globe_valve: 'shape=mxgraph.pid2valves.valve;valveType=globe;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;',
+    butterfly_valve: 'shape=mxgraph.pid2valves.valve;valveType=butterfly;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;',
     ssv: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#FEF2F2;strokeColor=#DC2626;fontStyle=1;',
     reg: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
     reg_ssv: 'rounded=1;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
     fs: 'shape=mxgraph.fluid_power.x12190;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#475569;',
     dgf: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#475569;',
-    tm: 'ellipse;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
+    tm: 'shape=mxgraph.pid.flow_sensors.turbine;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;fontStyle=1;',
+    diaphragm_meter: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#EEF2FF;strokeColor=#4F46E5;fontStyle=1;',
+    rotary_meter: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#ECFEFF;strokeColor=#0891B2;fontStyle=1;',
     pg: 'ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0F172A;',
     rv: 'triangle;direction=north;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;',
     ij: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFBEB;strokeColor=#D97706;',
+    elbow: 'rounded=0;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#475569;',
     tee: 'ellipse;whiteSpace=wrap;html=1;fillColor=#059669;strokeColor=#FFFFFF;',
     reducer: 'shape=trapezoid;direction=east;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#475569;',
     expander: 'shape=trapezoid;direction=west;whiteSpace=wrap;html=1;fillColor=#F1F5F9;strokeColor=#475569;',

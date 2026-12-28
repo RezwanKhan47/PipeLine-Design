@@ -20,11 +20,20 @@ function escXml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function isNodeFlanged(node) {
+  if (typeof node.withFlange === 'boolean') return node.withFlange;
+  if (node.type === 'diaphragm_meter') return (Number(node.nominalSize) || 1) >= 2;
+  return true;
+}
+
 function formatNominalSize(node) {
   if (node.sizeOption && !/psig/i.test(node.sizeOption)) {
     return node.sizeOption;
   }
   if (node.nominalSize !== undefined && node.nominalSize !== null) {
+    const n = Number(node.nominalSize);
+    if (Math.abs(n - 0.75) < 0.01) return '3/4"';
+    if (Math.abs(n - 0.5) < 0.01) return '1/2"';
     return `${node.nominalSize}"`;
   }
   return '4"';
@@ -118,8 +127,12 @@ function renderCadEdge(edge, resolved, isSensing) {
   const d = pointsToSvgPath(pts);
 
   if (!isSensing) {
-    // 1. Pipes: Straight crisp orthogonal black line (1.2px, sharp corners, no dashes/halos)
-    return `<path d="${d}" fill="none" stroke="#000000" stroke-width="1.25" stroke-linejoin="miter" stroke-linecap="square" />`;
+    // 1. Pipes & pipe-tapped risers: Straight crisp orthogonal black line + tap junction dot when tapped onto a host pipe
+    const sw = edge.kind === 'instrument' ? '1.1' : '1.25';
+    const tapDot = edge.sourceTap?.edgeId
+      ? `<circle cx="${pts[0].x.toFixed(1)}" cy="${pts[0].y.toFixed(1)}" r="1.8" fill="#000000" />`
+      : '';
+    return `<g><path d="${d}" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linejoin="miter" stroke-linecap="square" />${tapDot}</g>`;
   }
 
   // 2. Sensing / Impulse Lines: Thin solid black line (0.9px) + tiny inline isolation bow-tie valves on vertical risers
@@ -214,19 +227,72 @@ function renderCadNode(node, ctx) {
       break;
     }
 
-    // 3. Ball Valve (bv) — opposing hollow triangles meeting at center circle + left/right flanges
+    // 3. Ball Valve (bv) — opposing hollow triangles meeting at center circle + optional outer vertical flanges
     case 'bv': {
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="-20" y1="0" x2="-17" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="17" y1="0" x2="20" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="-17" y1="-10" x2="-17" y2="10" stroke="#000000" stroke-width="1.35" />
-          <line x1="17" y1="-10" x2="17" y2="10" stroke="#000000" stroke-width="1.35" />
-          <polygon points="-15,-9 0,0 -15,9" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <polygon points="15,-9 0,0 15,9" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <circle cx="0" cy="0" r="3.8" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
+          <line x1="-20" y1="0" x2="-13" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="13" y1="0" x2="20" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-16.5" y1="-9.5" x2="-16.5" y2="9.5" stroke="#000000" stroke-width="1.6" /><line x1="16.5" y1="-9.5" x2="16.5" y2="9.5" stroke="#000000" stroke-width="1.6" />' : ''}
+          <polygon points="-13,-9 0,0 -13,9" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="13,-9 0,0 13,9" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <circle cx="0" cy="0" r="3.6" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
         </g>`;
       label = `<text x="0" y="-14" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} BV`)}</text>`;
+      break;
+    }
+
+    // 3b. Check Valve (check_valve) — left/right bars + top-left hinge circle + diagonal swing disc + top flow arrow
+    case 'check_valve': {
+      const isFlanged = node.withFlange !== false;
+      body = `
+        <g${rotAttr}>
+          <line x1="-22" y1="0" x2="-12" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="12" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" stroke-width="1.6" /><line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" stroke-width="1.6" />' : ''}
+          <line x1="-12" y1="-9" x2="-12" y2="9" stroke="#000000" stroke-width="1.2" />
+          <line x1="12" y1="-9" x2="12" y2="9" stroke="#000000" stroke-width="1.2" />
+          <circle cx="-10" cy="-7" r="2" fill="#FFFFFF" stroke="#000000" stroke-width="1.1" />
+          <line x1="-8.4" y1="-5.8" x2="12" y2="9" stroke="#000000" stroke-width="1.15" />
+          <line x1="-7" y1="-14" x2="6" y2="-14" stroke="#000000" stroke-width="1.05" />
+          <polygon points="8.5,-14 4,-16.4 4,-11.6" fill="#000000" />
+        </g>`;
+      label = `<text x="0" y="21" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} CV`)}</text>`;
+      break;
+    }
+
+    // 3c. Globe Valve (globe_valve) — opposing hollow triangles + solid filled black center circle
+    case 'globe_valve': {
+      const isFlanged = node.withFlange !== false;
+      body = `
+        <g${rotAttr}>
+          <line x1="-20" y1="0" x2="-13" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="13" y1="0" x2="20" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-16.5" y1="-9.5" x2="-16.5" y2="9.5" stroke="#000000" stroke-width="1.6" /><line x1="16.5" y1="-9.5" x2="16.5" y2="9.5" stroke="#000000" stroke-width="1.6" />' : ''}
+          <polygon points="-13,-9 0,0 -13,9" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="13,-9 0,0 13,9" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <circle cx="0" cy="0" r="3.8" fill="#000000" />
+        </g>`;
+      label = `<text x="0" y="-14" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} GV`)}</text>`;
+      break;
+    }
+
+    // 3d. Butterfly Valve (butterfly_valve) — left/right vertical bars + bold diagonal disc + center circle
+    case 'butterfly_valve': {
+      const isFlanged = node.withFlange !== false;
+      body = `
+        <g${rotAttr}>
+          <line x1="-20" y1="0" x2="-12" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="12" y1="0" x2="20" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" stroke-width="1.6" /><line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" stroke-width="1.6" />' : ''}
+          <line x1="-12" y1="-9" x2="-12" y2="9" stroke="#000000" stroke-width="1.2" />
+          <line x1="12" y1="-9" x2="12" y2="9" stroke="#000000" stroke-width="1.2" />
+          <line x1="-12" y1="9" x2="12" y2="-9" stroke="#000000" stroke-width="2.8" stroke-linecap="butt" />
+          <circle cx="0" cy="0" r="3.6" fill="#000000" />
+          <line x1="-2.2" y1="1.65" x2="2.2" y2="-1.65" stroke="#FFFFFF" stroke-width="0.9" />
+        </g>`;
+      label = `<text x="0" y="-14" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} BFV`)}</text>`;
       break;
     }
 
@@ -243,34 +309,34 @@ function renderCadNode(node, ctx) {
       break;
     }
 
-    // 5a. Filter Separator (fs) — mxgraph.fluid_power.x12190 diamond separator vessel w/ flanges
+    // 5a. Filter Separator (fs) — mxgraph.fluid_power.x12190 diamond separator vessel w/ optional flanges
     case 'fs': {
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="-20" y1="-10" x2="-20" y2="10" stroke="#000000" stroke-width="1.35" />
-          <line x1="20" y1="-10" x2="20" y2="10" stroke="#000000" stroke-width="1.35" />
-          <polygon points="0,-14 14,0 0,14 -14,0" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
-          <line x1="0" y1="-13" x2="0" y2="13" stroke="#000000" stroke-width="0.95" stroke-dasharray="2.5 2" />
-          <line x1="0" y1="14" x2="0" y2="21" stroke="#000000" stroke-width="1.1" />
+          <line x1="-22" y1="0" x2="-13" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="13" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-17" y1="-11" x2="-17" y2="11" stroke="#000000" stroke-width="1.6" /><line x1="17" y1="-11" x2="17" y2="11" stroke="#000000" stroke-width="1.6" />' : ''}
+          <polygon points="0,-13 13,0 0,13 -13,0" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
+          <line x1="0" y1="-12" x2="0" y2="12" stroke="#000000" stroke-width="0.95" stroke-dasharray="2.5 2" />
+          <line x1="0" y1="13" x2="0" y2="21" stroke="#000000" stroke-width="1.1" />
           <line x1="-4" y1="21" x2="4" y2="21" stroke="#000000" stroke-width="1.1" />
         </g>`;
       label = `<text x="0" y="-18" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} FS`)}</text>`;
       break;
     }
 
-    // 5b. Dry Gas Filter (dgf) — mxgraph.pid.filters.gas_filter vertical cylindrical box w/ internal dashed lines & flanges
+    // 5b. Dry Gas Filter (dgf) — mxgraph.pid.filters.gas_filter vertical cylindrical box w/ optional flanges
     case 'dgf': {
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" stroke-width="1.35" />
-          <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" stroke-width="1.35" />
-          <rect x="-13" y="-17" width="26" height="34" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
-          <line x1="-5" y1="-14" x2="-5" y2="14" stroke="#000000" stroke-width="0.9" stroke-dasharray="3 2" />
-          <line x1="5" y1="-14" x2="5" y2="14" stroke="#000000" stroke-width="0.9" stroke-dasharray="3 2" />
+          <line x1="-22" y1="0" x2="-12" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="12" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-16" y1="-11" x2="-16" y2="11" stroke="#000000" stroke-width="1.6" /><line x1="16" y1="-11" x2="16" y2="11" stroke="#000000" stroke-width="1.6" />' : ''}
+          <rect x="-12" y="-17" width="24" height="34" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
+          <line x1="-4.5" y1="-14" x2="-4.5" y2="14" stroke="#000000" stroke-width="0.9" stroke-dasharray="3 2" />
+          <line x1="4.5" y1="-14" x2="4.5" y2="14" stroke="#000000" stroke-width="0.9" stroke-dasharray="3 2" />
         </g>`;
       label = `<text x="0" y="-21" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} DGF`)}</text>`;
       break;
@@ -301,15 +367,15 @@ function renderCadNode(node, ctx) {
     case 'ssv': {
       const hasTopSensing = connected.has('sensingTop');
       const hasBottomSensing = connected.has('sensingBottom');
-      const withFlange = node.withFlange !== false;
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="-18" y1="0" x2="-15" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="15" y1="0" x2="18" y2="0" stroke="#000000" stroke-width="1.25" />
-          ${withFlange ? '<line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
-          ${withFlange && !pairedSsvIds.has(node.id) ? '<line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
-          <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <polygon points="14,-8.5 0,0 14,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <line x1="-18" y1="0" x2="-12" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="12" y1="0" x2="18" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-15.5" y1="-9" x2="-15.5" y2="9" stroke="#000000" stroke-width="1.6" />' : ''}
+          ${isFlanged && !pairedSsvIds.has(node.id) ? '<line x1="15.5" y1="-9" x2="15.5" y2="9" stroke="#000000" stroke-width="1.6" />' : ''}
+          <polygon points="-12,-8.5 0,0 -12,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="12,-8.5 0,0 12,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
           <line x1="0" y1="0" x2="0" y2="-28" stroke="#000000" stroke-width="1.1" />
           <line x1="-4" y1="-10" x2="4" y2="-13" stroke="#000000" stroke-width="0.95" />
           <line x1="-4" y1="-14.5" x2="4" y2="-17.5" stroke="#000000" stroke-width="0.95" />
@@ -329,15 +395,15 @@ function renderCadNode(node, ctx) {
       const pairedSsv = regPairedMap.get(node.id);
       const hasTopSensing = connected.has('sensingTop');
       const hasBottomSensing = connected.has('sensingBottom');
-      const withFlange = node.withFlange !== false;
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="-22" y1="0" x2="-17" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="17" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
-          ${withFlange && !pairedSsv ? '<line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
-          ${withFlange ? '<line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
-          <polygon points="-16,-8.5 0,0 -16,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <polygon points="16,-8.5 0,0 16,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged && !pairedSsv ? '<line x1="-18" y1="-9" x2="-18" y2="9" stroke="#000000" stroke-width="1.6" />' : ''}
+          ${isFlanged ? '<line x1="18" y1="-9" x2="18" y2="9" stroke="#000000" stroke-width="1.6" />' : ''}
+          <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="14,-8.5 0,0 14,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
           <line x1="0" y1="0" x2="0" y2="-18" stroke="#000000" stroke-width="1.1" />
           <path d="M -11 -18 A 11 11 0 0 1 11 -18 Z" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
           ${hasTopSensing ? '<line x1="0" y1="-29" x2="0" y2="-37" stroke="#000000" stroke-width="0.9" />' : ''}
@@ -357,25 +423,25 @@ function renderCadNode(node, ctx) {
     case 'reg_ssv': {
       const hasTopSensing = connected.has('sensingTop');
       const hasBottomSensing = connected.has('sensingBottom');
-      const withFlange = node.withFlange !== false;
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="-34" y1="0" x2="-30" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="30" y1="0" x2="34" y2="0" stroke="#000000" stroke-width="1.25" />
-          ${withFlange ? '<line x1="-31" y1="-10" x2="-31" y2="10" stroke="#000000" stroke-width="1.35" /><line x1="31" y1="-10" x2="31" y2="10" stroke="#000000" stroke-width="1.35" />' : ''}
-          <polygon points="-29,-8.5 -15,0 -29,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <polygon points="-1,-8.5 -15,0 -1,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <line x1="-15" y1="0" x2="-15" y2="-28" stroke="#000000" stroke-width="1.1" />
-          <line x1="-19" y1="-10" x2="-11" y2="-13" stroke="#000000" stroke-width="0.95" />
-          <line x1="-19" y1="-14.5" x2="-11" y2="-17.5" stroke="#000000" stroke-width="0.95" />
-          <line x1="-19" y1="-19" x2="-11" y2="-22" stroke="#000000" stroke-width="0.95" />
-          <rect x="-23" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" stroke-width="1.1" />
-          <polygon points="1,-8.5 15,0 1,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <polygon points="29,-8.5 15,0 29,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
-          <line x1="15" y1="0" x2="15" y2="-18" stroke="#000000" stroke-width="1.1" />
-          <path d="M 4 -18 A 11 11 0 0 1 26 -18 Z" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
-          ${hasTopSensing ? '<line x1="-15" y1="-33" x2="-15" y2="-42" stroke="#000000" stroke-width="0.9" /><line x1="15" y1="-29" x2="15" y2="-42" stroke="#000000" stroke-width="0.9" /><line x1="-15" y1="-42" x2="15" y2="-42" stroke="#000000" stroke-width="0.9" />' : ''}
-          ${hasBottomSensing ? '<line x1="-15" y1="0" x2="-15" y2="16" stroke="#000000" stroke-width="0.9" /><line x1="15" y1="0" x2="15" y2="16" stroke="#000000" stroke-width="0.9" /><line x1="-15" y1="16" x2="15" y2="16" stroke="#000000" stroke-width="0.9" />' : ''}
+          <line x1="-34" y1="0" x2="-27" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="27" y1="0" x2="34" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-30.5" y1="-9.5" x2="-30.5" y2="9.5" stroke="#000000" stroke-width="1.6" /><line x1="30.5" y1="-9.5" x2="30.5" y2="9.5" stroke="#000000" stroke-width="1.6" />' : ''}
+          <polygon points="-27,-8.5 -14,0 -27,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="-1,-8.5 -14,0 -1,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <line x1="-14" y1="0" x2="-14" y2="-28" stroke="#000000" stroke-width="1.1" />
+          <line x1="-18" y1="-10" x2="-10" y2="-13" stroke="#000000" stroke-width="0.95" />
+          <line x1="-18" y1="-14.5" x2="-10" y2="-17.5" stroke="#000000" stroke-width="0.95" />
+          <line x1="-18" y1="-19" x2="-10" y2="-22" stroke="#000000" stroke-width="0.95" />
+          <rect x="-22" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" stroke-width="1.1" />
+          <polygon points="1,-8.5 14,0 1,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <polygon points="27,-8.5 14,0 27,8.5" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" stroke-linejoin="miter" />
+          <line x1="14" y1="0" x2="14" y2="-18" stroke="#000000" stroke-width="1.1" />
+          <path d="M 3 -18 A 11 11 0 0 1 25 -18 Z" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
+          ${hasTopSensing ? '<line x1="-14" y1="-33" x2="-14" y2="-42" stroke="#000000" stroke-width="0.9" /><line x1="14" y1="-29" x2="14" y2="-42" stroke="#000000" stroke-width="0.9" /><line x1="-14" y1="-42" x2="14" y2="-42" stroke="#000000" stroke-width="0.9" />' : ''}
+          ${hasBottomSensing ? '<line x1="-14" y1="0" x2="-14" y2="16" stroke="#000000" stroke-width="0.9" /><line x1="14" y1="0" x2="14" y2="16" stroke="#000000" stroke-width="0.9" /><line x1="-14" y1="16" x2="14" y2="16" stroke="#000000" stroke-width="0.9" />' : ''}
         </g>`;
       label = `
         <text x="0" y="-47" text-anchor="middle" font-family="${CAD_FONT}" font-size="9" font-weight="500" fill="#000000">${escXml(`${size} Regulator`)}</text>
@@ -422,23 +488,60 @@ function renderCadNode(node, ctx) {
       break;
     }
 
-    // 10. Turbine Meter (tm) — mxgraph.pid.flow_sensors.turbine boxed body + internal rotor + left/right flanges
-    case 'tm': {
+    // 10. Turbine Meter (tm / meter) — square box + vertical propeller/figure-8 + optional outer flanges
+    case 'tm':
+    case 'meter': {
       const portSpan = (Number(node.nominalSize) || 4) < 4 ? 22 : 26;
-      const gSize = node.gSize || 'G-250';
+      const gSize = node.gSize || node.rating || 'G-250';
+      const isFlanged = node.withFlange !== false;
       body = `
         <g${rotAttr}>
-          <line x1="${-portSpan}" y1="0" x2="-18" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="18" y1="0" x2="${portSpan}" y2="0" stroke="#000000" stroke-width="1.25" />
-          <line x1="-18" y1="-11" x2="-18" y2="11" stroke="#000000" stroke-width="1.35" />
-          <line x1="18" y1="-11" x2="18" y2="11" stroke="#000000" stroke-width="1.35" />
-          <rect x="-15" y="-13" width="30" height="26" rx="2" fill="#FFFFFF" stroke="#000000" stroke-width="1.15" />
+          <line x1="${-portSpan}" y1="0" x2="-13" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="13" y1="0" x2="${portSpan}" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-17" y1="-12" x2="-17" y2="12" stroke="#000000" stroke-width="1.6" /><line x1="17" y1="-12" x2="17" y2="12" stroke="#000000" stroke-width="1.6" />' : ''}
+          <rect x="-13" y="-13" width="26" height="26" fill="#FFFFFF" stroke="#000000" stroke-width="1.2" />
           <path d="M 0 -9.5 C 4.5 -9.5, 4.5 -2, 0 0 C -4.5 2, -4.5 9.5, 0 9.5 C 4.5 9.5, 4.5 2, 0 0 C -4.5 -2, -4.5 -9.5, 0 -9.5 Z" fill="none" stroke="#000000" stroke-width="1.05" />
           <circle cx="0" cy="0" r="1.5" fill="#000000" />
         </g>`;
       label = `
         <text x="0" y="25" text-anchor="middle" font-family="${CAD_FONT}" font-size="8.5" font-weight="500" fill="#000000">${escXml(`${size} ${gSize}`)}</text>
         <text x="0" y="35" text-anchor="middle" font-family="${CAD_FONT}" font-size="8.5" font-weight="500" fill="#000000">Turbine Meter</text>`;
+      break;
+    }
+
+    // 10b. Diaphragm Meter — square box + centered uppercase D + optional outer flanges
+    case 'diaphragm_meter': {
+      const gSize = node.gSize || node.rating || 'G-10';
+      const isFlanged = isNodeFlanged(node);
+      body = `
+        <g${rotAttr}>
+          <line x1="-24" y1="0" x2="-13" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="13" y1="0" x2="24" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-17" y1="-12" x2="-17" y2="12" stroke="#000000" stroke-width="1.6" /><line x1="17" y1="-12" x2="17" y2="12" stroke="#000000" stroke-width="1.6" />' : ''}
+          <rect x="-13" y="-13" width="26" height="26" fill="#FFFFFF" stroke="#000000" stroke-width="1.2" />
+          <text x="0" y="5" text-anchor="middle" font-family="${CAD_FONT}" font-size="14" font-weight="600" fill="#000000">D</text>
+        </g>`;
+      label = `
+        <text x="0" y="25" text-anchor="middle" font-family="${CAD_FONT}" font-size="8.5" font-weight="500" fill="#000000">${escXml(`${size} ${gSize}`)}</text>
+        <text x="0" y="35" text-anchor="middle" font-family="${CAD_FONT}" font-size="8.5" font-weight="500" fill="#000000">Diaphragm Meter</text>`;
+      break;
+    }
+
+    // 10c. Rotary Meter — square box + centered uppercase R + optional outer flanges
+    case 'rotary_meter': {
+      const gSize = node.gSize || node.rating || 'G-40';
+      const isFlanged = node.withFlange !== false;
+      body = `
+        <g${rotAttr}>
+          <line x1="-24" y1="0" x2="-13" y2="0" stroke="#000000" stroke-width="1.25" />
+          <line x1="13" y1="0" x2="24" y2="0" stroke="#000000" stroke-width="1.25" />
+          ${isFlanged ? '<line x1="-17" y1="-12" x2="-17" y2="12" stroke="#000000" stroke-width="1.6" /><line x1="17" y1="-12" x2="17" y2="12" stroke="#000000" stroke-width="1.6" />' : ''}
+          <rect x="-13" y="-13" width="26" height="26" fill="#FFFFFF" stroke="#000000" stroke-width="1.2" />
+          <text x="0" y="5" text-anchor="middle" font-family="${CAD_FONT}" font-size="14" font-weight="600" fill="#000000">R</text>
+        </g>`;
+      label = `
+        <text x="0" y="25" text-anchor="middle" font-family="${CAD_FONT}" font-size="8.5" font-weight="500" fill="#000000">${escXml(`${size} ${gSize}`)}</text>
+        <text x="0" y="35" text-anchor="middle" font-family="${CAD_FONT}" font-size="8.5" font-weight="500" fill="#000000">Rotary Meter</text>`;
       break;
     }
 
@@ -477,32 +580,15 @@ function renderCadNode(node, ctx) {
       break;
     }
 
-    // Tee / Elbow Junction — clean orthogonal pipe intersection (only draws arms to connected ports!)
+    // 90° Elbow — crisp orthogonal 2-port bend joining left (-16,0) and bottom (0,16)
+    case 'elbow': {
+      body = `<g${rotAttr}><path d="M -16 0 L 0 0 L 0 16" fill="none" stroke="#000000" stroke-width="1.4" stroke-linejoin="miter" stroke-linecap="square" /></g>`;
+      break;
+    }
+
+    // Equal Tee — crisp 3-port T-junction joining left, right, and bottom
     case 'tee': {
-      const armLines = [];
-      const dirs = {
-        left: [-16, 0],
-        right: [16, 0],
-        top: [0, -16],
-        bottom: [0, 16],
-      };
-      if (connected.size === 0) {
-        armLines.push(`<line x1="-16" y1="0" x2="16" y2="0" stroke="#000000" stroke-width="1.25" />`);
-      } else {
-        for (const pid of connected) {
-          const vec = dirs[pid];
-          if (vec) {
-            armLines.push(
-              `<line x1="0" y1="0" x2="${vec[0]}" y2="${vec[1]}" stroke="#000000" stroke-width="1.25" stroke-linecap="square" />`
-            );
-          }
-        }
-      }
-      const dot =
-        connected.size >= 3
-          ? `<circle cx="0" cy="0" r="2.4" fill="#000000" />`
-          : '';
-      body = `<g${rotAttr}>${armLines.join('')}${dot}</g>`;
+      body = `<g${rotAttr}><line x1="-16" y1="0" x2="16" y2="0" stroke="#000000" stroke-width="1.4" stroke-linecap="square" /><line x1="0" y1="0" x2="0" y2="16" stroke="#000000" stroke-width="1.4" stroke-linecap="square" /><circle cx="0" cy="0" r="2.4" fill="#000000" /></g>`;
       break;
     }
 

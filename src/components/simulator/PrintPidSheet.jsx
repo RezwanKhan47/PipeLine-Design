@@ -1,6 +1,7 @@
 import React, { forwardRef, useMemo } from 'react';
 import PidNodeSvg from './PidNodeSvg';
 import PidWireSvg from './PidWireSvg';
+import { formatOfficialQty } from '../../engine/canvasBomAggregator';
 import {
   resolveReportMetadata,
   formatPressurePair,
@@ -13,6 +14,9 @@ import {
 const CATEGORY_DISPLAY_NAMES = {
   ij: 'Insulating Joint',
   bv: 'Ball Valve',
+  check_valve: 'Check Valve',
+  globe_valve: 'Globe Valve',
+  butterfly_valve: 'Butterfly Valve',
   flange: 'RF Flange',
   fs: 'Filter Separator',
   dgf: 'Dry Gas Filter',
@@ -24,6 +28,8 @@ const CATEGORY_DISPLAY_NAMES = {
   rv: 'Relief Valve',
   tm: 'Turbine Meter',
   meter: 'Turbine Meter',
+  diaphragm_meter: 'Diaphragm Meter',
+  rotary_meter: 'Rotary Meter',
   pg: 'Pressure Gauge',
   purging_point: 'Purging Point',
   offtake_point: 'Offtake Point',
@@ -33,11 +39,19 @@ const CATEGORY_DISPLAY_NAMES = {
   elbow: '90° Elbow',
   tee: 'Tee Fitting',
   line_pipe: 'Line Pipe',
+  custom_line_pipe: 'Line Pipe',
+  custom_fittings: 'Fittings',
+  custom_valves: 'Valves',
+  custom_accessories: 'Accessories',
+  custom_item: 'Custom',
 };
 
 function formatQtyUpper(item) {
-  if (item.customUnit === 'METER') return `${item.qty} METER`;
-  return item.qty === 1 ? '1 NO' : `${item.qty} NOS`;
+  return formatOfficialQty(item.qty, item.customUnit);
+}
+
+function formatQtyValue(qty, customUnit) {
+  return formatOfficialQty(qty, customUnit);
 }
 
 /**
@@ -60,6 +74,9 @@ const PrintPidSheet = forwardRef(function PrintPidSheet(
     metadata = {},
     selectedBomKeys = null,
     includeFullBomPage = true,
+    bomExtraQtyByKey = {},
+    customBomItems = [],
+    showSpareTag = true,
     className = '',
     style,
   },
@@ -87,9 +104,21 @@ const PrintPidSheet = forwardRef(function PrintPidSheet(
         edges,
         sensingLineFactor,
         sensingLineInches,
-        selectedBomKeys
+        selectedBomKeys,
+        bomExtraQtyByKey,
+        { showSpareTag },
+        customBomItems
       ),
-    [nodes, edges, sensingLineFactor, sensingLineInches, selectedBomKeys]
+    [
+      nodes,
+      edges,
+      sensingLineFactor,
+      sensingLineInches,
+      selectedBomKeys,
+      bomExtraQtyByKey,
+      showSpareTag,
+      customBomItems,
+    ]
   );
 
   const connectionSpec = useMemo(
@@ -277,6 +306,27 @@ const PrintPidSheet = forwardRef(function PrintPidSheet(
 
             <div className="bgdcl-param-cell">
               SHUT OFF / REGULATING VALVE, 100% CAPACITY
+              {calcResults?.regulatorSizing?.selectedRegulator && (
+                <div style={{ fontSize: '7.5px', fontWeight: 400, marginTop: '2px' }}>
+                  {calcResults.regulatorSizing.selectedSizeInch ??
+                    calcResults.regulatorSizing.selectedRegulator.nominalSize}
+                  &quot; {calcResults.regulatorSizing.brandName ||
+                    calcResults.regulatorSizing.selectedRegulator.brandName}{' '}
+                  · Max Cg{' '}
+                  {Number(
+                    calcResults.regulatorSizing.maxCg ??
+                      calcResults.regulatorSizing.selectedRegulator.ratedCg
+                  ).toLocaleString()}{' '}
+                  ·{' '}
+                  {Number(
+                    calcResults.regulatorSizing.regulatorLoadPct ??
+                      calcResults.regulatorSizing.selectedRegulator.utilizationPct
+                  ).toFixed(1)}
+                  % Load · C1=
+                  {calcResults.regulatorSizing.effectiveC1 ??
+                    calcResults.regulatorSizing.c1}
+                </div>
+              )}
             </div>
 
             <div className="bgdcl-param-cell">
@@ -322,6 +372,15 @@ const PrintPidSheet = forwardRef(function PrintPidSheet(
                 Note: Showing {bomData.selectedCount} selected major components out of{' '}
                 {bomData.totalCount} total items.
                 {showAnnexPage ? ' See Page 2 for Complete BOM Schedule.' : ''}
+                {bomData.adjustedSelectedCount > 0
+                  ? ' Quantities include extra safety/spare units.'
+                  : ''}
+              </div>
+            )}
+            {!hasOmittedItems && bomData.adjustedSelectedCount > 0 && (
+              <div className="bgdcl-bom-footnote">
+                Note: Quantities include extra safety/spare units
+                {showAnnexPage ? ' — see Page 2 for Design / Extra / Order breakdown.' : '.'}
               </div>
             )}
           </div>
@@ -424,13 +483,19 @@ const PrintPidSheet = forwardRef(function PrintPidSheet(
             <table className="bgdcl-full-bom-table">
               <thead>
                 <tr>
-                  <th className="c-center" style={{ width: '7%' }}>
+                  <th className="c-center" style={{ width: '6%' }}>
                     ITEM NO
                   </th>
-                  <th style={{ width: '16%' }}>CATEGORY</th>
-                  <th style={{ width: '53%' }}>ITEM DESCRIPTION</th>
-                  <th className="c-center" style={{ width: '11%' }}>
-                    QTY
+                  <th style={{ width: '13%' }}>CATEGORY</th>
+                  <th style={{ width: '42%' }}>ITEM DESCRIPTION</th>
+                  <th className="c-center" style={{ width: '9%' }}>
+                    DESIGN QTY
+                  </th>
+                  <th className="c-center" style={{ width: '7%' }}>
+                    EXTRA
+                  </th>
+                  <th className="c-center" style={{ width: '10%' }}>
+                    ORDER QTY
                   </th>
                   <th className="c-center" style={{ width: '13%' }}>
                     SHEET TAG
@@ -442,28 +507,46 @@ const PrintPidSheet = forwardRef(function PrintPidSheet(
                   const isMajorSelected = bomData.activeKeySet.has(item.key);
                   const categoryName =
                     CATEGORY_DISPLAY_NAMES[item.groupType] || item.category || 'Component';
+                  const designQty = item.canvasQty ?? item.qty;
+                  const extraQty = Number(item.extraQty) || 0;
                   return (
-                    <tr key={`annex-${item.key}`}>
+                    <tr
+                      key={`annex-${item.key}`}
+                      className={extraQty > 0 ? 'adjusted-row' : undefined}
+                    >
                       <td className="c-center">{item.itemNo}</td>
                       <td>{categoryName}</td>
                       <td>
                         <strong>{item.officialName || item.name}</strong>
-                        {item.spec ? ` — ${item.spec}` : ''}
-                        {item.rating ? ` (${item.rating})` : ''}
+                        {!item.isCustom && item.spec ? ` — ${item.spec}` : ''}
+                        {!item.isCustom && item.rating ? ` (${item.rating})` : ''}
                         {item.isAuto ? ' [Auto]' : ''}
+                        {item.isCustom ? ' [Manual]' : ''}
                       </td>
-                      <td className="c-qty">{formatQtyUpper(item)}</td>
+                      <td className="c-qty" style={{ fontWeight: 400 }}>
+                        {formatQtyValue(designQty, item.customUnit)}
+                      </td>
+                      <td className="c-extra">{extraQty > 0 ? `+${extraQty}` : '—'}</td>
+                      <td className="c-qty c-order">{formatQtyUpper(item)}</td>
                       <td className="c-tag">
-                        {isMajorSelected ? 'Major (Page 1)' : 'Accessory'}
+                        {item.isCustom
+                          ? isMajorSelected
+                            ? 'Manual · Page 1'
+                            : 'Manual'
+                          : isMajorSelected
+                          ? 'Major (Page 1)'
+                          : 'Accessory'}
                       </td>
                     </tr>
                   );
                 })}
                 <tr className="summary-row">
-                  <td colSpan={5}>
-                    Total Unique Line Items: {bomData.uniqueCount} &middot; Total Equipment
-                    Quantity: {bomData.totalQty} Nos. &middot; Page 1 Major Components:{' '}
-                    {bomData.selectedCount} Selected
+                  <td colSpan={7}>
+                    Total Unique Line Items: {bomData.uniqueCount} &middot; Total Design Qty:{' '}
+                    {bomData.totalCanvasQty ?? bomData.totalQty} Nos. &middot; Extra/Spare: +
+                    {bomData.totalExtraQty || 0} Nos. &middot; Total Order Qty:{' '}
+                    {bomData.totalFinalQty ?? bomData.totalQty} Nos. &middot; Page 1 Major
+                    Components: {bomData.selectedCount} Selected
                   </td>
                 </tr>
               </tbody>

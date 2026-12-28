@@ -50,10 +50,18 @@ export default function PidWireSvg({
             d={d}
             fill="none"
             stroke="#000000"
-            strokeWidth="1.25"
+            strokeWidth={edge.kind === 'instrument' ? '1.1' : '1.25'}
             strokeLinejoin="miter"
             strokeLinecap="square"
           />
+          {edge.sourceTap?.edgeId && (
+            <circle
+              cx={points[0].x.toFixed(1)}
+              cy={points[0].y.toFixed(1)}
+              r="1.8"
+              fill="#000000"
+            />
+          )}
         </g>
       );
     }
@@ -262,8 +270,8 @@ export default function PidWireSvg({
         pointerEvents="none"
       />
 
-      {/* Tap Junction Dot on Host Pipe / Sensing T-Branch */}
-      {isSensing && edge.sourceTap?.edgeId && (
+      {/* Tap Junction Dot on Host Pipe / Sensing T-Branch (Draggable along Host Pipe) */}
+      {edge.sourceTap?.edgeId && (
         <g
           transform={`translate(${srcPort.x.toFixed(1)}, ${srcPort.y.toFixed(1)})`}
           style={{
@@ -282,8 +290,18 @@ export default function PidWireSvg({
           <circle
             cx="0"
             cy="0"
-            r={selected ? 5.5 : 3.5}
-            fill={isTripSignal ? sensingTripColor : selected ? '#2563EB' : sensingNormalColor}
+            r={selected ? 5.5 : isSensing ? 3.5 : 4}
+            fill={
+              isSensing
+                ? isTripSignal
+                  ? sensingTripColor
+                  : selected
+                  ? '#2563EB'
+                  : sensingNormalColor
+                : selected
+                ? '#2563EB'
+                : activeColor
+            }
             stroke="#FFFFFF"
             strokeWidth="1.5"
           />
@@ -399,8 +417,8 @@ export default function PidWireSvg({
         <g pointerEvents="none">
           {!edge.sourceTap?.edgeId && (
             <circle
-              cx={srcPort.x}
-              cy={srcPort.y}
+              cx={points[0].x}
+              cy={points[0].y}
               r="4.5"
               fill="#2563EB"
               stroke="#FFFFFF"
@@ -408,8 +426,8 @@ export default function PidWireSvg({
             />
           )}
           <circle
-            cx={dstPort.x}
-            cy={dstPort.y}
+            cx={points[points.length - 1].x}
+            cy={points[points.length - 1].y}
             r="4.5"
             fill="#2563EB"
             stroke="#FFFFFF"

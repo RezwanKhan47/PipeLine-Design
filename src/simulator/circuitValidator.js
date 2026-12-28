@@ -41,6 +41,7 @@ export function validateCircuit(
   // Build undirected adjacency for all non-sensing pipe/branch edges
   const adj = new Map();
   const degree = new Map();
+  const edgeMap = new Map(edges.map((e) => [e.id, e]));
   nodes.forEach((n) => {
     adj.set(n.id, []);
     degree.set(n.id, 0);
@@ -52,6 +53,26 @@ export function validateCircuit(
   });
 
   activeEdges.forEach((e) => {
+    // Support pipe-tapped components (PG, RV, Purging Point, Offtake) mounted directly on a pipeline
+    if (e.sourceTap?.edgeId) {
+      const hostEdge = edgeMap.get(e.sourceTap.edgeId);
+      const v = e.targetNodeId || e.to;
+      if (hostEdge && adj.has(v)) {
+        const hU = hostEdge.sourceNodeId || hostEdge.from;
+        const hV = hostEdge.targetNodeId || hostEdge.to;
+        if (adj.has(hU)) {
+          adj.get(hU).push(v);
+          adj.get(v).push(hU);
+        }
+        if (adj.has(hV)) {
+          adj.get(hV).push(v);
+          adj.get(v).push(hV);
+        }
+        degree.set(v, (degree.get(v) || 0) + 1);
+      }
+      return;
+    }
+
     const u = e.sourceNodeId || e.from;
     const v = e.targetNodeId || e.to;
     if (adj.has(u) && adj.has(v)) {

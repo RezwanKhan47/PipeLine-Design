@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
   --color-primary: #2563EB;
   --color-on-primary: #FFFFFF;
   --color-primary-container: #EFF6FF;
@@ -39,6 +40,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --color-primary: #3B82F6;
   --color-on-primary: #FFFFFF;
   --color-primary-container: #172554;
@@ -214,6 +216,66 @@
   transform-box: fill-box;
   transform-origin: center;
   animation: none;
+}
+
+@keyframes spinRotaryCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spinRotaryCCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.rotary-lobe-cw {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spinRotaryCW 2.2s linear infinite;
+}
+
+.rotary-lobe-ccw {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spinRotaryCCW 2.2s linear infinite;
+}
+
+.rotary-lobe-stopped {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: none;
+}
+
+@keyframes diaphragmBellowsPulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.diaphragm-pulse {
+  animation: diaphragmBellowsPulse 1.4s ease-in-out infinite;
+}
+
+.diaphragm-stopped {
+  opacity: 0.3;
+  animation: none;
+}
+
+/* Smooth mechanical actuator transitions for Globe Valve stem & Check Valve swing disc */
+.valve-mech-transition {
+  transition: transform 0.2s ease, fill 0.2s ease, stroke 0.2s ease, opacity 0.2s ease;
 }
 
 @keyframes ventPlume {

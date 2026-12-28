@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { SAMPLE_PRESETS } from '../catalogs/cmsCatalog.js';
-import { getBrandById, getModelById } from '../catalogs/regulatorCatalog.js';
+import {
+  getBrandById,
+  getModelById,
+  normalizeRegulatorBrandId,
+} from '../engine/regulatorCatalog.js';
 import { runFullCalculation } from '../engine/calcEngine.js';
 import { generateBom } from '../engine/bomGenerator.js';
 import { getDefaultSelectedBomKeys } from '../engine/canvasBomAggregator.js';
@@ -25,6 +29,43 @@ function computeDerived(stateSlice, simNodes) {
   const nodesForBom = simNodes !== undefined ? simNodes : stateSlice.sim?.nodes || [];
   const bom = generateBom(calcResults, nodesForBom);
   return { calcResults, bom };
+}
+
+function pruneOrphanedTapEdges(edges) {
+  let curr = edges;
+  while (true) {
+    const validIds = new Set(curr.map((e) => e.id));
+    const next = curr.filter((e) => !e.sourceTap?.edgeId || validIds.has(e.sourceTap.edgeId));
+    if (next.length === curr.length) return curr;
+    curr = next;
+  }
+}
+
+function buildPipeTapEdge(targetNode, hostEdge, t) {
+  const isPurgeOrOfftake =
+    targetNode.type === 'purging_point' || targetNode.type === 'offtake_point';
+  const targetPort = targetNode.type === 'offtake_point' ? 'top' : 'bottom';
+  const clampedT = Math.min(0.95, Math.max(0.05, Number(t) || 0.5));
+  const pipeSize = Number(targetNode.nominalSize) || (targetNode.type === 'pg' ? 0.5 : 1);
+  return {
+    id: `w-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5)}`,
+    from: hostEdge.id,
+    to: targetNode.id,
+    sourceNodeId: null,
+    sourcePort: 'tap',
+    sourceTap: { edgeId: hostEdge.id, t: Number(clampedT.toFixed(4)) },
+    targetNodeId: targetNode.id,
+    targetPort,
+    kind: isPurgeOrOfftake ? 'branch' : 'instrument',
+    wireType: 'pipe',
+    zone: hostEdge.zone || targetNode.zone || 'regulated',
+    nominalSize: pipeSize,
+    pipeSizeInch: pipeSize,
+    waypoints: [],
+    label: '',
+    showLabel: false,
+    labelT: 0.5,
+  };
 }
 
 function cloneGraph(nodes, edges) {
@@ -117,7 +158,7 @@ function buildDuplicatedSubgraph(
     const dstId = e.targetNodeId || e.to;
     if (!edgeIdMap.has(e.sourceTap.edgeId) || !nodeIdMap.has(dstId)) return;
 
-    const newEdgeId = `s-${stamp}-tap-${idx}`;
+    const newEdgeId = `${e.wireType === 'sensing' ? 's' : 'w'}-${stamp}-tap-${idx}`;
     edgeIdMap.set(e.id, newEdgeId);
     const mappedHostEdgeId = edgeIdMap.get(e.sourceTap.edgeId);
     const mappedDst = nodeIdMap.get(dstId);
@@ -146,9 +187,15 @@ const initialBase = {
   sourcePressure: DEFAULT_PRESET.sourcePressure,
   reqPressure: DEFAULT_PRESET.reqPressure,
   meterRuns: DEFAULT_PRESET.meterRuns,
-  constants: { ...DEFAULT_PRESET.constants },
-  regulatorBrand: 'fisher',
-  regulatorModelId: 'fisher-ezr',
+  constants: {
+    ...DEFAULT_PRESET.constants,
+    regulatorBrand: 'fisher_ezr',
+    c1Mode: 'fixed',
+    valveC1: DEFAULT_PRESET.constants.valveC1 ?? 35,
+    valveCoeffC1: DEFAULT_PRESET.constants.valveC1 ?? 35,
+  },
+  regulatorBrand: 'fisher_ezr',
+  regulatorModelId: 'fisher_ezr',
   meterFamily: 'turbine',
 };
 
@@ -180,6 +227,9 @@ export const useCmsStore = create(
       pdfMetadata: { ...defaultPdfMetadata },
       pdfSelectedBomKeys: null, // null = smart default; string[] = explicit user selection
       includeFullBomPage: true,
+      bomExtraQtyByKey: {}, // additive safety/spare deltas keyed by normalized BOM key
+      customBomItems: [], // manually entered custom BOM items (pipe lengths, gasket sets, etc.)
+      showSpareTagOnPdf: true, // show "(12 NOS, +2 spare)" on Page 1 BOM
       calcResults: initialDerived.calcResults,
       bom: [],
 
@@ -187,6 +237,7 @@ export const useCmsStore = create(
       syncPromptOpen: false,
       pdfModalOpen: false,
       sensingDrawMode: false,
+      draggingPaletteType: null,
       defaultSensingSize: '1/2"',
       defaultSensingOlet: 'TOL',
       highlightedNodeIds: [],
@@ -259,6 +310,107 @@ export const useCmsStore = create(
       setIncludeFullBomPage: (bool) =>
         set({ includeFullBomPage: Boolean(bool) }),
 
+      // --- BOM Safety / Spare Extra Quantity (additive delta map, never overwrites canvas counts) ---
+      incrementBomExtraQty: (key, delta = 1) =>
+        set((state) => {
+          if (!key) return state;
+          const current = Math.floor(Number(state.bomExtraQtyByKey?.[key]) || 0);
+          const nextVal = Math.max(0, current + Math.floor(Number(delta) || 0));
+          const next = { ...(state.bomExtraQtyByKey || {}) };
+          if (nextVal > 0) next[key] = nextVal;
+          else delete next[key];
+          return { bomExtraQtyByKey: next };
+        }),
+
+      setBomExtraQty: (key, extraQty) =>
+        set((state) => {
+          if (!key) return state;
+          const nextVal = Math.max(0, Math.floor(Number(extraQty) || 0));
+          const next = { ...(state.bomExtraQtyByKey || {}) };
+          if (nextVal > 0) next[key] = nextVal;
+          else delete next[key];
+          return { bomExtraQtyByKey: next };
+        }),
+
+      resetBomExtraQty: (key) =>
+        set((state) => {
+          if (!key || !(key in (state.bomExtraQtyByKey || {}))) return state;
+          const next = { ...state.bomExtraQtyByKey };
+          delete next[key];
+          return { bomExtraQtyByKey: next };
+        }),
+
+      resetAllBomExtraQtys: () => set({ bomExtraQtyByKey: {} }),
+
+      // --- Manual / Custom BOM Items (Line Pipe lengths, Gasket/Bolt Sets, Field Additions) ---
+      addCustomBomItem: ({ description, category = 'Line Pipe', qty = 1, unit = 'METER' }) => {
+        const trimmed = String(description || '').trim();
+        if (!trimmed) return null;
+        const parsedQty = Math.max(0.01, Number(qty) || 1);
+        const cleanQty = Number.isInteger(parsedQty)
+          ? parsedQty
+          : Number(parsedQty.toFixed(2));
+        const id = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const newItem = {
+          id,
+          description: trimmed,
+          category: String(category || 'Line Pipe').trim(),
+          qty: cleanQty,
+          unit: String(unit || 'METER').trim().toUpperCase(),
+        };
+        set((state) => {
+          const nextCustom = [...(state.customBomItems || []), newItem];
+          // Auto-select in Page 1 PDF BOM if user already has an explicit selection array
+          const nextSelected = Array.isArray(state.pdfSelectedBomKeys)
+            ? Array.from(new Set([...state.pdfSelectedBomKeys, id]))
+            : state.pdfSelectedBomKeys;
+          return {
+            customBomItems: nextCustom,
+            pdfSelectedBomKeys: nextSelected,
+          };
+        });
+        return newItem;
+      },
+
+      updateCustomBomItem: (id, patch = {}) =>
+        set((state) => ({
+          customBomItems: (state.customBomItems || []).map((item) => {
+            if (item.id !== id) return item;
+            const nextQty =
+              patch.qty !== undefined
+                ? Math.max(0.01, Number(patch.qty) || 1)
+                : item.qty;
+            return {
+              ...item,
+              ...(patch.description !== undefined
+                ? { description: String(patch.description).trim() || item.description }
+                : {}),
+              ...(patch.category !== undefined ? { category: patch.category } : {}),
+              ...(patch.unit !== undefined
+                ? { unit: String(patch.unit).trim().toUpperCase() }
+                : {}),
+              qty: Number.isInteger(nextQty) ? nextQty : Number(nextQty.toFixed(2)),
+            };
+          }),
+        })),
+
+      removeCustomBomItem: (id) =>
+        set((state) => {
+          const nextCustom = (state.customBomItems || []).filter((item) => item.id !== id);
+          const nextExtras = { ...(state.bomExtraQtyByKey || {}) };
+          delete nextExtras[id];
+          const nextSelected = Array.isArray(state.pdfSelectedBomKeys)
+            ? state.pdfSelectedBomKeys.filter((k) => k !== id)
+            : state.pdfSelectedBomKeys;
+          return {
+            customBomItems: nextCustom,
+            bomExtraQtyByKey: nextExtras,
+            pdfSelectedBomKeys: nextSelected,
+          };
+        }),
+
+      setShowSpareTagOnPdf: (bool) => set({ showSpareTagOnPdf: Boolean(bool) }),
+
       setDefaultSensingConfig: (patch) =>
         set((state) => ({
           defaultSensingSize: patch.sensingSize ?? state.defaultSensingSize,
@@ -305,11 +457,25 @@ export const useCmsStore = create(
             id: `run-${Date.now()}-${idx}`,
             label: `Run ${idx}`,
             flow: 100,
+            meterType: 'turbine',
             customLinePressurePsig: null,
             customPressureFactor: null,
             selectedMeterPipeSize: null,
           };
           const meterRuns = [...state.meterRuns, newRun];
+          const next = { ...state, meterRuns };
+          return { meterRuns, ...computeDerived(next) };
+        }),
+
+      setRunMeterType: (runId, meterType) =>
+        set((state) => {
+          const normalized =
+            meterType === 'diaphragm' || meterType === 'rotary' ? meterType : 'turbine';
+          const meterRuns = state.meterRuns.map((r) =>
+            r.id === runId
+              ? { ...r, meterType: normalized, selectedMeterPipeSize: null }
+              : r
+          );
           const next = { ...state, meterRuns };
           return { meterRuns, ...computeDerived(next) };
         }),
@@ -402,6 +568,28 @@ export const useCmsStore = create(
             nextConstants.pressureFactorMode = value === 'custom' ? 'custom' : 'auto';
           } else if (key === 'customPressureFactor') {
             nextConstants.customPressureFactor = Number(value);
+          } else if (key === 'c1Mode') {
+            nextConstants.c1Mode = value === 'table' ? 'table' : 'fixed';
+          } else if (key === 'valveC1' || key === 'valveCoeffC1') {
+            const num = Number(value);
+            nextConstants.valveC1 = num;
+            nextConstants.valveCoeffC1 = num;
+          } else if (key === 'regulatorBrand') {
+            const brand = getBrandById(value);
+            nextConstants.regulatorBrand = brand.id;
+            const next = {
+              ...state,
+              regulatorBrand: brand.id,
+              regulatorModelId: brand.id,
+              constants: nextConstants,
+            };
+            const derived = computeDerived(next);
+            return {
+              regulatorBrand: brand.id,
+              regulatorModelId: brand.id,
+              constants: nextConstants,
+              ...derived,
+            };
           } else {
             nextConstants[key] = Number(value);
           }
@@ -444,38 +632,56 @@ export const useCmsStore = create(
       setRegulatorBrand: (brandId) =>
         set((state) => {
           const brand = getBrandById(brandId);
-          const firstModel = brand.models[0];
-          const constants = { ...state.constants, valveC1: firstModel.defaultC1 };
+          const nextConstants = {
+            ...state.constants,
+            regulatorBrand: brand.id,
+          };
           const next = {
             ...state,
             regulatorBrand: brand.id,
-            regulatorModelId: firstModel.id,
-            constants,
+            regulatorModelId: brand.id,
+            constants: nextConstants,
           };
           return {
             regulatorBrand: brand.id,
-            regulatorModelId: firstModel.id,
-            constants,
+            regulatorModelId: brand.id,
+            constants: nextConstants,
             ...computeDerived(next),
           };
         }),
 
       setRegulatorModel: (modelId) =>
         set((state) => {
-          const model = getModelById(state.regulatorBrand, modelId);
-          const constants = { ...state.constants, valveC1: model.defaultC1 };
-          const next = { ...state, regulatorModelId: model.id, constants };
+          const brand = getBrandById(modelId || state.regulatorBrand);
+          const nextConstants = {
+            ...state.constants,
+            regulatorBrand: brand.id,
+          };
+          const next = {
+            ...state,
+            regulatorBrand: brand.id,
+            regulatorModelId: brand.id,
+            constants: nextConstants,
+          };
           return {
-            regulatorModelId: model.id,
-            constants,
+            regulatorBrand: brand.id,
+            regulatorModelId: brand.id,
+            constants: nextConstants,
             ...computeDerived(next),
           };
         }),
 
       setMeterFamily: (meterFamily) =>
         set((state) => {
-          const next = { ...state, meterFamily };
-          return { meterFamily, ...computeDerived(next) };
+          const normalized =
+            meterFamily === 'diaphragm' || meterFamily === 'rotary' ? meterFamily : 'turbine';
+          const meterRuns = state.meterRuns.map((r) => ({
+            ...r,
+            meterType: normalized,
+            selectedMeterPipeSize: null,
+          }));
+          const next = { ...state, meterFamily: normalized, meterRuns };
+          return { meterFamily: normalized, meterRuns, ...computeDerived(next) };
         }),
 
       loadSamplePreset: (presetId = 'iqbal-cng') =>
@@ -489,6 +695,7 @@ export const useCmsStore = create(
             reqPressure: preset.reqPressure,
             meterRuns: preset.meterRuns.map((r) => ({
               ...r,
+              meterType: r.meterType || 'turbine',
               customLinePressurePsig: null,
               customPressureFactor: null,
               selectedMeterPipeSize: null,
@@ -503,11 +710,17 @@ export const useCmsStore = create(
               regulatorP2Psig: preset.reqPressure,
               isP2Custom: false,
               sensingLineFactor: 10,
+              regulatorBrand: 'fisher_ezr',
+              c1Mode: 'fixed',
+              valveC1: preset.constants.valveC1 ?? 35,
+              valveCoeffC1: preset.constants.valveC1 ?? 35,
               meterLinePressurePsig: preset.reqPressure,
               isMeterLinePCustom: false,
               pressureFactorMode: 'auto',
               customPressureFactor: Number(((preset.reqPressure + 14.73) / 14.73).toFixed(4)),
             },
+            regulatorBrand: 'fisher_ezr',
+            regulatorModelId: 'fisher_ezr',
           };
           const derived = computeDerived(base, []);
           const graph = buildAutoLayoutGraph(
@@ -521,6 +734,10 @@ export const useCmsStore = create(
             reqPressure: base.reqPressure,
             meterRuns: base.meterRuns,
             constants: base.constants,
+            regulatorBrand: 'fisher_ezr',
+            regulatorModelId: 'fisher_ezr',
+            bomExtraQtyByKey: {},
+            customBomItems: [],
             calcResults: derived.calcResults,
             bom: generateBom(derived.calcResults, graph.nodes),
             syncPromptOpen: false,
@@ -615,6 +832,9 @@ export const useCmsStore = create(
             typeof enabled === 'boolean' ? enabled : !state.sensingDrawMode,
         })),
 
+      setDraggingPaletteType: (paletteType) =>
+        set({ draggingPaletteType: paletteType || null }),
+
       flashBomHighlight: (nodeIds = [], edgeIds = []) => {
         set({ highlightedNodeIds: nodeIds, highlightedEdgeIds: edgeIds });
         if (nodeIds.length > 0) {
@@ -656,26 +876,63 @@ export const useCmsStore = create(
                 sublabel: `${calc.pipeSizing.inletPipe.nominal}" · 150#`,
               };
             }
-            if (n.type === 'reg') {
+            if (n.type === 'reg' || n.type === 'reg_ssv') {
+              const selReg = calc.regulatorSizing.selectedRegulator;
+              const sizeStr = `${selReg.nominalSize}"`;
               return {
                 ...n,
                 setpoint: state.reqPressure,
-                nominalSize: calc.regulatorSizing.selectedRegulator.nominalSize,
-                sublabel: calc.regulatorSizing.selectedRegulator.displayName,
-                series: calc.regulatorSizing.selectedRegulator.series,
-                brandName: calc.regulatorSizing.selectedRegulator.brandName,
+                setpointPsig: n.type === 'reg_ssv' ? state.reqPressure : n.setpointPsig,
+                nominalSize: selReg.nominalSize,
+                sizeOption: sizeStr,
+                label:
+                  n.type === 'reg_ssv'
+                    ? `${sizeStr} Reg + SSV`
+                    : `${sizeStr} Regulator`,
+                sublabel:
+                  n.type === 'reg_ssv'
+                    ? `${sizeStr} ${n.ansiClass || '150#'} ${selReg.brandName} Reg + SSV`
+                    : selReg.displayName,
+                series: selReg.series,
+                brandId: selReg.brandId,
+                brandName: selReg.brandName,
+                maxCg: selReg.ratedCg,
+                ratedCg: selReg.ratedCg,
+                modelC1: selReg.tableC1,
               };
             }
-            if (n.type === 'tm' && runs[tmIdx]) {
+            if (
+              (n.type === 'tm' ||
+                n.type === 'diaphragm_meter' ||
+                n.type === 'rotary_meter') &&
+              runs[tmIdx]
+            ) {
               const run = runs[tmIdx++];
               const mSize = run.selectedPipeSize ?? run.selectedMeter.nominalSize;
+              const sizeStr = run.selectedSizeLabel || `${mSize}"`;
               const gSize = run.selectedMeter.gSize;
+              const nextType =
+                run.meterType === 'diaphragm'
+                  ? 'diaphragm_meter'
+                  : run.meterType === 'rotary'
+                  ? 'rotary_meter'
+                  : 'tm';
+              const nextLabel =
+                nextType === 'diaphragm_meter'
+                  ? `${sizeStr} ${gSize} Diaphragm`
+                  : nextType === 'rotary_meter'
+                  ? `${sizeStr} ${gSize} Rotary`
+                  : `${sizeStr} ${gSize} + EVC`;
               return {
                 ...n,
+                type: nextType,
                 nominalSize: mSize,
-                sizeOption: `${mSize}"`,
+                sizeOption: sizeStr,
                 gSize,
-                label: `${mSize}" ${gSize} + EVC`,
+                rating: gSize,
+                withFlange:
+                  nextType === 'diaphragm_meter' ? mSize >= 2 : n.withFlange ?? true,
+                label: nextLabel,
                 designStdFlow: run.stdFlowM3Hr,
                 designLineFlow: run.equivalentLineFlow,
                 beforeInches: run.before3DInch ?? run.beforeInches,
@@ -687,23 +944,25 @@ export const useCmsStore = create(
               if (matchedRun) {
                 const mSize =
                   matchedRun.selectedPipeSize ?? matchedRun.selectedMeter.nominalSize;
+                const sizeStr = matchedRun.selectedSizeLabel || `${mSize}"`;
                 const suffix = (n.label || '').match(/BV-\d+$/)?.[0] || 'BV';
                 return {
                   ...n,
                   nominalSize: mSize,
-                  sizeOption: `${mSize}"`,
-                  label: `${mSize}" ${suffix}`,
+                  sizeOption: sizeStr,
+                  label: `${sizeStr} ${suffix}`,
                 };
               }
             }
             if (n.type === 'outlet' && runs[outletIdx]) {
               const run = runs[outletIdx++];
               const mSize = run.selectedPipeSize ?? run.selectedMeter.nominalSize;
+              const sizeStr = run.selectedSizeLabel || `${mSize}"`;
               return {
                 ...n,
                 nominalSize: mSize,
-                sizeOption: `${mSize}"`,
-                sublabel: `${mSize}" ANSI 150#`,
+                sizeOption: sizeStr,
+                sublabel: `${sizeStr} ANSI 150#`,
                 designStdFlow: run.stdFlowM3Hr,
               };
             }
@@ -948,14 +1207,25 @@ export const useCmsStore = create(
         set((state) => ({
           sim: {
             ...state.sim,
-            nodes: state.sim.nodes.map((n) =>
-              n.id === nodeId &&
-              (n.type === 'bv' ||
-                n.type === 'purging_point' ||
-                n.type === 'offtake_point')
-                ? { ...n, isOpen: !n.isOpen }
-                : n
-            ),
+            nodes: state.sim.nodes.map((n) => {
+              if (
+                n.id !== nodeId ||
+                !(
+                  n.type === 'bv' ||
+                  n.type === 'globe_valve' ||
+                  n.type === 'butterfly_valve' ||
+                  n.type === 'purging_point' ||
+                  n.type === 'offtake_point'
+                )
+              ) {
+                return n;
+              }
+              const currentlyOpen =
+                n.type === 'purging_point' || n.type === 'offtake_point'
+                  ? Boolean(n.isOpen)
+                  : n.isOpen !== false;
+              return { ...n, isOpen: !currentlyOpen };
+            }),
           },
         })),
 
@@ -983,30 +1253,97 @@ export const useCmsStore = create(
           };
         }),
 
-      moveNodes: (positionsById, edgeWaypointsById = null) =>
+      moveNodes: (
+        positionsById,
+        edgeWaypointsById = null,
+        edgePatchesById = null,
+        nodePatchesById = null
+      ) =>
         set((state) => ({
           sim: {
             ...state.sim,
             isCanvasDirty: true,
             nodes: state.sim.nodes.map((n) => {
               const pos = positionsById[n.id];
-              if (!pos) return n;
+              const extraPatch = nodePatchesById?.[n.id];
+              if (!pos && !extraPatch) return n;
               return {
                 ...n,
-                x: Math.round(pos.x),
-                y: Math.round(pos.y),
-                tapX: n.tapX !== undefined ? Math.round(pos.x) : undefined,
+                ...(extraPatch || {}),
+                ...(pos
+                  ? {
+                      x: Math.round(pos.x),
+                      y: Math.round(pos.y),
+                      tapX: n.tapX !== undefined ? Math.round(pos.x) : undefined,
+                    }
+                  : {}),
               };
             }),
-            edges: edgeWaypointsById
-              ? state.sim.edges.map((e) =>
-                  edgeWaypointsById[e.id]
-                    ? { ...e, waypoints: edgeWaypointsById[e.id] }
-                    : e
-                )
-              : state.sim.edges,
+            edges:
+              edgeWaypointsById || edgePatchesById
+                ? state.sim.edges.map((e) => {
+                    const wp = edgeWaypointsById?.[e.id];
+                    const ep = edgePatchesById?.[e.id];
+                    if (!wp && !ep) return e;
+                    return {
+                      ...e,
+                      ...(ep || {}),
+                      ...(wp ? { waypoints: wp } : {}),
+                    };
+                  })
+                : state.sim.edges,
           },
         })),
+
+      attachNodeToPipe: (nodeId, hostEdgeId, t = 0.5, nextPos = null, pushHistory = false) =>
+        set((state) => {
+          const targetNode = state.sim.nodes.find((n) => n.id === nodeId);
+          const hostEdge = state.sim.edges.find((e) => e.id === hostEdgeId);
+          if (!targetNode || !hostEdge) return state;
+
+          const snap = pushHistory ? cloneGraph(state.sim.nodes, state.sim.edges) : null;
+          const nextHistory = snap
+            ? { past: [...state.history.past, snap].slice(-MAX_HISTORY), future: [] }
+            : state.history;
+
+          const nextZone = hostEdge.zone || targetNode.zone || 'regulated';
+          const updatedNode = {
+            ...targetNode,
+            ...(nextPos ? { x: Math.round(nextPos.x), y: Math.round(nextPos.y) } : {}),
+            zone: nextZone,
+            tapX: undefined,
+            tapY: undefined,
+          };
+
+          const targetPort = targetNode.type === 'offtake_point' ? 'top' : 'bottom';
+          const cleanedEdges = state.sim.edges.filter(
+            (e) =>
+              !(
+                e.wireType !== 'sensing' &&
+                e.kind !== 'sensing' &&
+                ((e.targetNodeId || e.to) === nodeId ||
+                  (e.sourceNodeId || e.from) === nodeId) &&
+                (!e.targetPort || e.targetPort === targetPort || e.sourcePort === targetPort)
+              )
+          );
+          const tapEdge = buildPipeTapEdge(updatedNode, hostEdge, t);
+
+          const nextNodes = state.sim.nodes.map((n) => (n.id === nodeId ? updatedNode : n));
+          return {
+            bom: generateBom(state.calcResults, nextNodes),
+            history: nextHistory,
+            sim: {
+              ...state.sim,
+              isCanvasDirty: true,
+              validationResult: null,
+              nodes: nextNodes,
+              edges: [...cleanedEdges, tapEdge],
+              selectedNodeId: nodeId,
+              selectedNodeIds: [nodeId],
+              selectedEdgeId: null,
+            },
+          };
+        }),
 
       duplicateSelection: (
         nodeIds,
@@ -1117,6 +1454,11 @@ export const useCmsStore = create(
         set((state) => {
           const snap = cloneGraph(state.sim.nodes, state.sim.edges);
           const past = [...state.history.past, snap].slice(-MAX_HISTORY);
+          const targetNode = state.sim.nodes.find((n) => n.id === nodeId);
+          const shouldFlipCheckPorts =
+            targetNode?.type === 'check_valve' && Math.abs(deltaDeg) === 180;
+          const swapLR = (portId) =>
+            portId === 'left' ? 'right' : portId === 'right' ? 'left' : portId;
           return {
             history: { past, future: [] },
             sim: {
@@ -1128,6 +1470,18 @@ export const useCmsStore = create(
                 const next = (((current + deltaDeg) % 360) + 360) % 360;
                 return { ...n, rotation: next };
               }),
+              edges: shouldFlipCheckPorts
+                ? state.sim.edges.map((e) => {
+                    const srcId = e.sourceNodeId || e.from;
+                    const dstId = e.targetNodeId || e.to;
+                    if (srcId !== nodeId && dstId !== nodeId) return e;
+                    return {
+                      ...e,
+                      sourcePort: srcId === nodeId ? swapLR(e.sourcePort) : e.sourcePort,
+                      targetPort: dstId === nodeId ? swapLR(e.targetPort) : e.targetPort,
+                    };
+                  })
+                : state.sim.edges,
             },
           };
         }),
@@ -1172,7 +1526,7 @@ export const useCmsStore = create(
           };
         }),
 
-      addNodeFromPalette: (paletteItem, x, y) =>
+      addNodeFromPalette: (paletteItem, x, y, tapAttach = null) =>
         set((state) => {
           const snap = cloneGraph(state.sim.nodes, state.sim.edges);
           const past = [...state.history.past, snap].slice(-MAX_HISTORY);
@@ -1200,21 +1554,63 @@ export const useCmsStore = create(
           const isPg = paletteItem.type === 'pg';
           const isRv = paletteItem.type === 'rv';
           const isRegSsv = paletteItem.type === 'reg_ssv';
+          const isDiaphragm = paletteItem.type === 'diaphragm_meter';
+          const isRotary = paletteItem.type === 'rotary_meter';
+          const isToggleValve =
+            paletteItem.type === 'bv' ||
+            paletteItem.type === 'globe_valve' ||
+            paletteItem.type === 'butterfly_valve';
           const isFlangeable = [
             'bv',
+            'check_valve',
+            'globe_valve',
+            'butterfly_valve',
             'fs',
             'dgf',
             'tm',
             'meter',
+            'diaphragm_meter',
+            'rotary_meter',
             'reg_ssv',
             'ssv',
             'reg',
           ].includes(paletteItem.type);
+          const defaultWithFlange = isFlangeable
+            ? isDiaphragm
+              ? Number(nominalSize) >= 2
+              : true
+            : undefined;
+          if (!gSize && isDiaphragm) {
+            gSize =
+              paletteItem.selectedRating ||
+              (Number(nominalSize) < 1 ? 'G-4' : Number(nominalSize) < 2 ? 'G-10' : 'G-40');
+          }
+          if (!gSize && isRotary) {
+            gSize = paletteItem.selectedRating || (Number(nominalSize) < 2 ? 'G-25' : 'G-40');
+          }
+          if (paletteItem.selectedRating && (isDiaphragm || isRotary)) {
+            gSize = paletteItem.selectedRating;
+            const szText = sizeSpec?.value || `${nominalSize}"`;
+            label = `${szText} ${gSize} ${isDiaphragm ? 'Diaphragm' : 'Rotary'}`;
+            sublabel = `${szText} ${gSize} ${isDiaphragm ? 'Diaphragm' : 'Rotary'} Meter`;
+          }
 
           const p2Default =
             state.constants?.regulatorP2Psig ?? state.reqPressure ?? 15;
           const tripDefault =
             state.sim?.tripLimit || Math.max(22, p2Default + 7);
+          const isRegLike = paletteItem.type === 'reg' || isRegSsv;
+          const activeBrand = isRegLike
+            ? getBrandById(state.constants?.regulatorBrand || state.regulatorBrand)
+            : null;
+          const matchedRegModel = activeBrand
+            ? activeBrand.models.find((m) => m.size === Number(nominalSize)) ||
+              activeBrand.models[activeBrand.models.length - 1]
+            : null;
+
+          const hostEdge = tapAttach?.edgeId
+            ? state.sim.edges.find((e) => e.id === tapAttach.edgeId) || null
+            : null;
 
           const newNode = {
             id,
@@ -1223,21 +1619,35 @@ export const useCmsStore = create(
             y: Math.round(y),
             rotation: paletteItem.rotation || 0,
             label,
-            sublabel,
+            sublabel: isRegLike
+              ? `${sizeSpec?.value || `${nominalSize}"`} 150# ${activeBrand.name}${
+                  isRegSsv ? ' Reg + SSV' : ''
+                }`
+              : sublabel,
             nominalSize,
             sizeOption: sizeSpec?.value || `${nominalSize}"`,
             ansiClass: '150#',
-            zone: paletteItem.defaultZone || 'regulated',
-            withFlange: isFlangeable ? true : undefined,
+            schedule:
+              paletteItem.type === 'elbow' || paletteItem.type === 'tee'
+                ? 'Sch-40'
+                : undefined,
+            zone: hostEdge?.zone || paletteItem.defaultZone || 'regulated',
+            withFlange: defaultWithFlange,
+            brandId: isRegLike ? activeBrand.id : undefined,
+            brandName: isRegLike ? activeBrand.name : undefined,
+            series: isRegLike ? `${activeBrand.name} (Pilot Operated)` : undefined,
+            maxCg: isRegLike ? matchedRegModel?.maxCg : undefined,
+            ratedCg: isRegLike ? matchedRegModel?.maxCg : undefined,
+            modelC1: isRegLike ? matchedRegModel?.c1 : undefined,
             pgSize: isPg ? sizeSpec?.pgSize || '1/2"' : undefined,
             oletType: isPg || isPurge || isRv ? 'TOL' : undefined,
             hostPipeDia: isPg ? null : undefined,
-            isOpen:
-              paletteItem.type === 'bv'
-                ? true
-                : isPurge || isOfftake
-                ? false
-                : undefined,
+            isOpen: isToggleValve
+              ? true
+              : isPurge || isOfftake
+              ? false
+              : undefined,
+            rating: gSize,
             branchFlow: isOfftake ? 0 : undefined,
             designStdFlow: paletteItem.type === 'outlet' ? 150 : undefined,
             designPressure: paletteItem.type === 'drs' ? state.sourcePressure : undefined,
@@ -1249,6 +1659,9 @@ export const useCmsStore = create(
             gSize,
           };
           const nextNodes = [...state.sim.nodes, newNode];
+          const nextEdges = hostEdge
+            ? [...state.sim.edges, buildPipeTapEdge(newNode, hostEdge, tapAttach.t)]
+            : state.sim.edges;
           return {
             bom: generateBom(state.calcResults, nextNodes),
             history: { past, future: [] },
@@ -1257,6 +1670,7 @@ export const useCmsStore = create(
               isCanvasDirty: true,
               validationResult: null,
               nodes: nextNodes,
+              edges: nextEdges,
               selectedNodeId: id,
               selectedNodeIds: [id],
               selectedEdgeId: null,
@@ -1270,12 +1684,14 @@ export const useCmsStore = create(
           const snap = cloneGraph(state.sim.nodes, state.sim.edges);
           const past = [...state.history.past, snap].slice(-MAX_HISTORY);
           const nodes = state.sim.nodes.filter((n) => n.id !== nodeId);
-          const edges = state.sim.edges.filter(
-            (e) =>
-              e.from !== nodeId &&
-              e.to !== nodeId &&
-              e.sourceNodeId !== nodeId &&
-              e.targetNodeId !== nodeId
+          const edges = pruneOrphanedTapEdges(
+            state.sim.edges.filter(
+              (e) =>
+                e.from !== nodeId &&
+                e.to !== nodeId &&
+                e.sourceNodeId !== nodeId &&
+                e.targetNodeId !== nodeId
+            )
           );
           const nextSelected = nodes[0]?.id || null;
           return {
@@ -1301,12 +1717,14 @@ export const useCmsStore = create(
           const snap = cloneGraph(state.sim.nodes, state.sim.edges);
           const past = [...state.history.past, snap].slice(-MAX_HISTORY);
           const nodes = state.sim.nodes.filter((n) => !idSet.has(n.id));
-          const edges = state.sim.edges.filter(
-            (e) =>
-              !idSet.has(e.from) &&
-              !idSet.has(e.to) &&
-              !idSet.has(e.sourceNodeId) &&
-              !idSet.has(e.targetNodeId)
+          const edges = pruneOrphanedTapEdges(
+            state.sim.edges.filter(
+              (e) =>
+                !idSet.has(e.from) &&
+                !idSet.has(e.to) &&
+                !idSet.has(e.sourceNodeId) &&
+                !idSet.has(e.targetNodeId)
+            )
           );
           const nextSelected = nodes[0]?.id || null;
           return {
@@ -1366,16 +1784,27 @@ export const useCmsStore = create(
             ? state.sim.nodes.find((n) => n.id === sourceNodeId)
             : null;
           const dstNode = state.sim.nodes.find((n) => n.id === targetNodeId);
+          const hostEdge = sourceTap?.edgeId
+            ? state.sim.edges.find((e) => e.id === sourceTap.edgeId) || null
+            : null;
           const isInst = dstNode?.type === 'pg' || dstNode?.type === 'rv';
           const isBranch =
             dstNode?.type === 'purging_point' ||
             dstNode?.type === 'offtake_point' ||
             srcNode?.type === 'purging_point' ||
             srcNode?.type === 'offtake_point';
+          const isPipeMountTarget =
+            wireType !== 'sensing' &&
+            Boolean(sourceTap?.edgeId) &&
+            (isInst ||
+              dstNode?.type === 'purging_point' ||
+              dstNode?.type === 'offtake_point');
 
           const pipeSize =
             wireType === 'sensing'
               ? 0.5
+              : isPipeMountTarget
+              ? Number(dstNode?.nominalSize) || (dstNode?.type === 'pg' ? 0.5 : 1)
               : (isBranch
                   ? dstNode?.type === 'purging_point' || dstNode?.type === 'offtake_point'
                     ? dstNode.nominalSize
@@ -1394,6 +1823,10 @@ export const useCmsStore = create(
               ? 'Regulator Impulse'
               : `${sensingFactor}D Sensing (${sensingInches}")`);
 
+          const clampedTapT = sourceTap
+            ? Number(Math.min(0.95, Math.max(0.05, Number(sourceTap.t) || 0.5)).toFixed(4))
+            : null;
+
           const id = `${wireType === 'sensing' ? 's' : 'w'}-${Date.now()
             .toString()
             .slice(-5)}`;
@@ -1403,7 +1836,7 @@ export const useCmsStore = create(
             to: targetNodeId,
             sourceNodeId: sourceNodeId || null,
             sourcePort: sourceTap ? 'tap' : sourcePort,
-            sourceTap: sourceTap ? { edgeId: sourceTap.edgeId, t: sourceTap.t } : null,
+            sourceTap: sourceTap ? { edgeId: sourceTap.edgeId, t: clampedTapT } : null,
             targetNodeId,
             targetPort,
             kind:
@@ -1415,7 +1848,10 @@ export const useCmsStore = create(
                 ? 'instrument'
                 : 'process',
             wireType,
-            zone: wireType === 'sensing' ? 'sensing' : srcNode?.zone || 'regulated',
+            zone:
+              wireType === 'sensing'
+                ? 'sensing'
+                : hostEdge?.zone || srcNode?.zone || 'regulated',
             nominalSize: pipeSize,
             pipeSizeInch: pipeSize,
             sensingSize:
@@ -1429,16 +1865,40 @@ export const useCmsStore = create(
             labelT: 0.5,
           };
 
+          // For single-port pipe-mounted components (PG, RV, Purging Point, Offtake),
+          // replace any prior mount stem on that port and inherit the host pipe's zone.
+          const baseEdges = isPipeMountTarget
+            ? state.sim.edges.filter(
+                (e) =>
+                  !(
+                    e.wireType !== 'sensing' &&
+                    e.kind !== 'sensing' &&
+                    ((e.targetNodeId || e.to) === targetNodeId ||
+                      (e.sourceNodeId || e.from) === targetNodeId)
+                  )
+              )
+            : state.sim.edges;
+
+          const nextNodes =
+            isPipeMountTarget && hostEdge?.zone
+              ? state.sim.nodes.map((n) =>
+                  n.id === targetNodeId
+                    ? { ...n, zone: hostEdge.zone, tapX: undefined, tapY: undefined }
+                    : n
+                )
+              : state.sim.nodes;
+
           return {
             history: { past, future: [] },
             sim: {
               ...state.sim,
               isCanvasDirty: true,
               validationResult: null,
-              edges: [...state.sim.edges, newEdge],
-              selectedEdgeId: id,
-              selectedNodeId: null,
-              selectedNodeIds: [],
+              nodes: nextNodes,
+              edges: [...baseEdges, newEdge],
+              selectedEdgeId: isPipeMountTarget ? null : id,
+              selectedNodeId: isPipeMountTarget ? targetNodeId : null,
+              selectedNodeIds: isPipeMountTarget ? [targetNodeId] : [],
             },
           };
         }),
@@ -1488,9 +1948,9 @@ export const useCmsStore = create(
           if (!edgeId) return state;
           const snap = cloneGraph(state.sim.nodes, state.sim.edges);
           const past = [...state.history.past, snap].slice(-MAX_HISTORY);
-          // Also remove any child sensing T-branches anchored solely to the deleted edge
-          const remaining = state.sim.edges.filter(
-            (e) => e.id !== edgeId && e.sourceTap?.edgeId !== edgeId
+          // Also remove any child sensing / pipe-mounted edges anchored to the deleted edge (cascading)
+          const remaining = pruneOrphanedTapEdges(
+            state.sim.edges.filter((e) => e.id !== edgeId)
           );
           return {
             history: { past, future: [] },
@@ -1519,7 +1979,7 @@ export const useCmsStore = create(
             rvSetPressure: Math.max(18, state.reqPressure + 3),
             ssvTripped: false,
             nodes: state.sim.nodes.map((n) =>
-              n.type === 'bv'
+              n.type === 'bv' || n.type === 'globe_valve' || n.type === 'butterfly_valve'
                 ? { ...n, isOpen: true }
                 : n.type === 'reg_ssv'
                 ? { ...n, ssvTripped: false }
@@ -1590,6 +2050,12 @@ export const useCmsStore = create(
             : reqP,
           isMeterLinePCustom: Boolean(pConst.isMeterLinePCustom),
           pressureFactorMode: pConst.pressureFactorMode === 'custom' ? 'custom' : 'auto',
+          c1Mode: pConst.c1Mode === 'table' ? 'table' : 'fixed',
+          valveC1: Number(pConst.valveCoeffC1 ?? pConst.valveC1) || 35,
+          valveCoeffC1: Number(pConst.valveCoeffC1 ?? pConst.valveC1) || 35,
+          regulatorBrand: normalizeRegulatorBrandId(
+            pConst.regulatorBrand || persistedState.regulatorBrand
+          ),
           customPressureFactor:
             Number(pConst.customPressureFactor) > 0
               ? Number(pConst.customPressureFactor)
@@ -1597,15 +2063,21 @@ export const useCmsStore = create(
         };
         const mergedRuns = Array.isArray(persistedState.meterRuns)
           ? persistedState.meterRuns.map((r) => ({
+              meterType: r.meterType || persistedState.meterFamily || 'turbine',
               customLinePressurePsig: null,
               customPressureFactor: null,
               selectedMeterPipeSize: r.selectedMeterPipeSize ?? r.selectedMeterSize ?? null,
               ...r,
             }))
           : currentState.meterRuns;
+        const normalizedBrand = normalizeRegulatorBrandId(
+          mergedConstants.regulatorBrand || persistedState.regulatorBrand
+        );
         const mergedState = {
           ...currentState,
           ...persistedState,
+          regulatorBrand: normalizedBrand,
+          regulatorModelId: normalizedBrand,
           pdfMetadata: {
             ...defaultPdfMetadata,
             ...(persistedState.pdfMetadata || {}),
@@ -1617,6 +2089,28 @@ export const useCmsStore = create(
             persistedState.includeFullBomPage === undefined
               ? true
               : Boolean(persistedState.includeFullBomPage),
+          bomExtraQtyByKey: Object.fromEntries(
+            Object.entries(
+              persistedState.bomExtraQtyByKey &&
+                typeof persistedState.bomExtraQtyByKey === 'object'
+                ? persistedState.bomExtraQtyByKey
+                : {}
+            )
+              .map(([k, v]) => [k, Math.max(0, Math.floor(Number(v) || 0))])
+              .filter(([, v]) => v > 0)
+          ),
+          customBomItems: Array.isArray(persistedState.customBomItems)
+            ? persistedState.customBomItems
+                .filter((c) => c && c.id && String(c.description || '').trim())
+                .map((c) => ({
+                  id: String(c.id),
+                  description: String(c.description).trim(),
+                  category: String(c.category || 'Line Pipe').trim(),
+                  qty: Math.max(0.01, Number(c.qty) || 1),
+                  unit: String(c.unit || 'NOS').trim().toUpperCase(),
+                }))
+            : [],
+          showSpareTagOnPdf: persistedState.showSpareTagOnPdf !== false,
           meterRuns: mergedRuns,
           constants: mergedConstants,
         };
@@ -1633,6 +2127,9 @@ export const useCmsStore = create(
         pdfMetadata: state.pdfMetadata,
         pdfSelectedBomKeys: state.pdfSelectedBomKeys,
         includeFullBomPage: state.includeFullBomPage,
+        bomExtraQtyByKey: state.bomExtraQtyByKey,
+        customBomItems: state.customBomItems,
+        showSpareTagOnPdf: state.showSpareTagOnPdf,
         sourcePressure: state.sourcePressure,
         reqPressure: state.reqPressure,
         meterRuns: state.meterRuns,

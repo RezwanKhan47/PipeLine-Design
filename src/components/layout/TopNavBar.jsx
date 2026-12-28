@@ -55,13 +55,17 @@ export default function TopNavBar() {
     setTimeout(() => setSyncFlash(false), 1200);
   };
 
-  const getActiveBom = () =>
-    aggregateCanvasBom(
+  const getActiveBom = () => {
+    const st = useCmsStore.getState();
+    return aggregateCanvasBom(
       simNodes,
       simEdges,
       calcResults?.regulatorSizing?.sensingLineFactor || 10,
-      calcResults?.regulatorSizing?.sensingLineInches || 60
+      calcResults?.regulatorSizing?.sensingLineInches || 60,
+      st.bomExtraQtyByKey || {},
+      st.customBomItems || []
     ).items;
+  };
 
   const handleExcelExport = () => {
     const activeBom = getActiveBom();

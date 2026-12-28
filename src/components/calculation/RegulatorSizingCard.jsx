@@ -1,21 +1,38 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
-import { REGULATOR_BRANDS, getBrandById } from '../../catalogs/regulatorCatalog';
+import { REGULATOR_BRANDS, getBrandById } from '../../engine/regulatorCatalog';
 
 export default function RegulatorSizingCard() {
   const regulatorBrand = useCmsStore((s) => s.regulatorBrand);
-  const regulatorModelId = useCmsStore((s) => s.regulatorModelId);
   const constants = useCmsStore((s) => s.constants);
   const reqPressure = useCmsStore((s) => s.reqPressure);
   const setRegulatorBrand = useCmsStore((s) => s.setRegulatorBrand);
-  const setRegulatorModel = useCmsStore((s) => s.setRegulatorModel);
   const updateConstant = useCmsStore((s) => s.updateConstant);
   const resetP1ToAuto = useCmsStore((s) => s.resetP1ToAuto);
   const resetP2ToAuto = useCmsStore((s) => s.resetP2ToAuto);
   const { regulatorSizing, pipeSizing } = useCmsStore((s) => s.calcResults);
 
+  const [showRefTable, setShowRefTable] = useState(false);
+
   const currentBrand = getBrandById(regulatorBrand);
   const sel = regulatorSizing.selectedRegulator;
+  const c1Mode = regulatorSizing.c1Mode === 'table' ? 'table' : 'fixed';
+  const loadPct = Number(regulatorSizing.regulatorLoadPct ?? sel.utilizationPct ?? 0);
+  const loadStatus =
+    regulatorSizing.loadStatus ||
+    (loadPct > 95 || regulatorSizing.isOversized
+      ? 'red'
+      : loadPct >= 20 && loadPct <= 80
+      ? 'green'
+      : 'amber');
+  const loadBadgeStyle =
+    loadStatus === 'green'
+      ? { backgroundColor: '#ECFDF5', color: '#047857', borderColor: '#A7F3D0' }
+      : loadStatus === 'amber'
+      ? { backgroundColor: '#FFFBEB', color: '#B45309', borderColor: '#FDE68A' }
+      : { backgroundColor: '#FEF2F2', color: '#B91C1C', borderColor: '#FECACA' };
+  const fixedC1Val = regulatorSizing.fixedC1 ?? regulatorSizing.standardC1 ?? 35;
+  const effectiveC1Val = regulatorSizing.effectiveC1 ?? regulatorSizing.c1;
 
   return (
     <article className="bg-surface border border-outline rounded overflow-hidden">
@@ -32,26 +49,55 @@ export default function RegulatorSizingCard() {
           </h2>
         </div>
 
-        <span
-          role="status"
-          className={`inline-flex items-center gap-xs px-md py-xs rounded-full ${
-            regulatorSizing.isCritical
-              ? 'bg-tertiary-container text-on-tertiary-container'
-              : 'bg-secondary-container text-on-secondary-container'
-          }`}
-        >
+        <div className="flex flex-wrap items-center gap-sm">
+          {/* 3-Way Official Standard Regulator Brand Pill Group */}
+          <div
+            role="radiogroup"
+            aria-label="Regulator Brand"
+            className="inline-flex items-center gap-0.5 bg-surface-container-low border border-outline rounded-xs p-0.5"
+          >
+            {REGULATOR_BRANDS.map((b) => {
+              const active = currentBrand.id === b.id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setRegulatorBrand(b.id)}
+                  className={`px-sm py-1 rounded-[2px] font-label text-label-sm transition-colors ${
+                    active
+                      ? 'bg-primary text-on-primary font-semibold'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                >
+                  {b.name}
+                </button>
+              );
+            })}
+          </div>
+
           <span
-            className={`w-1.5 h-1.5 rounded-full ${
+            role="status"
+            className={`inline-flex items-center gap-xs px-md py-xs rounded-full ${
               regulatorSizing.isCritical
-                ? 'bg-process-caution'
-                : 'bg-process-regulated'
+                ? 'bg-tertiary-container text-on-tertiary-container'
+                : 'bg-secondary-container text-on-secondary-container'
             }`}
-            aria-hidden="true"
-          />
-          <span className="font-label text-label-sm">
-            {regulatorSizing.flowRegime}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                regulatorSizing.isCritical
+                  ? 'bg-process-caution'
+                  : 'bg-process-regulated'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="font-label text-label-sm">
+              {regulatorSizing.flowRegime}
+            </span>
           </span>
-        </span>
+        </div>
       </header>
 
       <div className="p-lg flex flex-col gap-lg">
@@ -186,9 +232,45 @@ export default function RegulatorSizingCard() {
           </div>
 
           <div className="bg-surface-container-low border border-outline rounded-sm p-md flex flex-col gap-xs">
-            <span className="font-label text-label-sm uppercase text-on-surface-variant">
-              Recommended Cg
-            </span>
+            <div className="flex items-center justify-between gap-xs">
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                Recommended Cg
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="C1 calculation mode"
+                className="inline-flex items-center gap-0.5 bg-surface border border-outline rounded-xs p-0.5"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={c1Mode === 'fixed'}
+                  onClick={() => updateConstant('c1Mode', 'fixed')}
+                  title="Use fixed Valve Coeff. C1 (default 35, matching Excel sheets)"
+                  className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[10px] font-semibold transition-colors ${
+                    c1Mode === 'fixed'
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                >
+                  Fixed {fixedC1Val}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={c1Mode === 'table'}
+                  onClick={() => updateConstant('c1Mode', 'table')}
+                  title={`Use exact ${currentBrand.name} size-specific C1 from official table`}
+                  className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[10px] font-semibold transition-colors ${
+                    c1Mode === 'table'
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                >
+                  Table C1
+                </button>
+              </div>
+            </div>
             <span
               id="calc-cg-val"
               className="font-mono text-mono-xl text-on-surface tabular-nums"
@@ -196,7 +278,8 @@ export default function RegulatorSizingCard() {
               {regulatorSizing.requiredCg.toFixed(2)}
             </span>
             <span className="font-body text-body-sm text-on-surface-variant">
-              {sel.displayName} (C1 = {regulatorSizing.c1})
+              {sel.brandName} · Active C1 = {effectiveC1Val} (
+              {c1Mode === 'table' ? 'Table Auto' : 'Fixed'})
             </span>
           </div>
 
@@ -240,62 +323,112 @@ export default function RegulatorSizingCard() {
           </div>
         </div>
 
-        {/* Pluggable Regulator Brand / Model Selector */}
-        <div className="border border-outline rounded-sm p-md bg-surface-container-low flex flex-col md:flex-row md:items-center justify-between gap-md">
-          <div className="flex flex-wrap items-center gap-md">
-            <label className="flex flex-col gap-xs">
+        {/* Selected Body & Max Cg Summary + Expandable Official Reference Table */}
+        <div className="border border-outline rounded-sm p-md bg-surface-container-low flex flex-col gap-md">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-md bg-surface border border-outline rounded-xs px-md py-sm">
+            <div className="flex flex-col gap-0.5">
               <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                Regulator Manufacturer
-              </span>
-              <select
-                value={regulatorBrand}
-                onChange={(e) => setRegulatorBrand(e.target.value)}
-                className="bg-surface border border-outline rounded-xs pl-3 pr-9 py-1.5 font-label text-label-md text-on-surface focus:border-primary focus:ring-0"
-              >
-                {REGULATOR_BRANDS.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-xs">
-              <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                Regulator Series
-              </span>
-              <select
-                value={regulatorModelId}
-                onChange={(e) => setRegulatorModel(e.target.value)}
-                className="bg-surface border border-outline rounded-xs pl-3 pr-9 py-1.5 font-label text-label-md text-on-surface focus:border-primary focus:ring-0"
-              >
-                {currentBrand.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.series}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="flex items-center gap-md bg-surface border border-outline rounded-xs px-md py-sm">
-            <div className="flex flex-col">
-              <span className="font-label text-label-sm text-on-surface-variant">
                 Selected Body &amp; Max Cg
               </span>
-              <span className="font-mono text-mono-md text-on-surface tabular-nums">
-                {sel.nominalSize}&quot; ({sel.ansiClass}) · Max Cg {sel.ratedCg.toLocaleString()}
+              <span className="font-mono text-mono-md font-semibold text-on-surface tabular-nums">
+                {sel.nominalSize}&quot; ({sel.ansiClass}) · Max Cg{' '}
+                {sel.ratedCg.toLocaleString()}
+              </span>
+              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                {sel.brandName} · Table C1: {sel.tableC1} (Active C1: {effectiveC1Val})
               </span>
             </div>
-            <span
-              className={`px-sm py-xs rounded-full font-mono text-mono-sm tabular-nums ${
-                sel.withinCapacity
-                  ? 'bg-secondary-container text-on-secondary-container'
-                  : 'bg-error-container text-on-error-container'
-              }`}
+
+            <div className="flex items-center gap-sm shrink-0">
+              <span
+                style={loadBadgeStyle}
+                className="px-md py-xs rounded-full border font-mono text-mono-sm font-semibold tabular-nums"
+              >
+                {loadPct.toFixed(1)}% load
+              </span>
+            </div>
+          </div>
+
+          {regulatorSizing.isOversized && (
+            <div
+              role="alert"
+              style={{ backgroundColor: '#FEF2F2', color: '#B91C1C', borderColor: '#FECACA' }}
+              className="border rounded-xs px-md py-sm flex items-start gap-sm font-body text-body-sm"
             >
-              {sel.utilizationPct}% load
-            </span>
+              <span className="material-symbols-outlined text-body-lg shrink-0">
+                warning
+              </span>
+              <span>
+                Required Cg ({regulatorSizing.requiredCg.toLocaleString()}) exceeds the largest{' '}
+                {sel.brandName} model ({sel.nominalSize}&quot; Max Cg{' '}
+                {sel.ratedCg.toLocaleString()}). Consider switching to a larger brand/model
+                (such as <strong>Mooney 10&quot;/12&quot;</strong>) or using parallel regulator runs.
+              </span>
+            </div>
+          )}
+
+          {/* Expandable Official Cg & C1 Reference Table for Active Brand */}
+          <div className="border-t border-outline pt-xs">
+            <button
+              type="button"
+              onClick={() => setShowRefTable((v) => !v)}
+              className="inline-flex items-center gap-xs font-label text-[11px] text-on-surface-variant hover:text-primary transition-colors"
+            >
+              <span
+                className="material-symbols-outlined text-body-md transition-transform"
+                style={{ transform: showRefTable ? 'rotate(180deg)' : 'rotate(0deg)' }}
+              >
+                expand_more
+              </span>
+              <span>
+                {showRefTable ? 'Hide' : 'View'} Official {currentBrand.name} Cg &amp; C1 Table
+                ({currentBrand.source})
+              </span>
+            </button>
+
+            {showRefTable && (
+              <div className="mt-sm overflow-x-auto border border-outline rounded-xs bg-surface">
+                <table className="w-full text-left border-collapse font-mono text-mono-sm">
+                  <thead>
+                    <tr className="bg-surface-container border-b border-outline text-on-surface-variant text-[11px]">
+                      <th className="px-md py-xs font-label uppercase">Body Size</th>
+                      <th className="px-md py-xs font-label uppercase">Max Cg</th>
+                      <th className="px-md py-xs font-label uppercase">Table C1</th>
+                      <th className="px-md py-xs font-label uppercase text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline">
+                    {currentBrand.models.map((m) => {
+                      const isSelected = m.size === sel.nominalSize;
+                      const fits = regulatorSizing.requiredCg <= m.maxCg;
+                      return (
+                        <tr
+                          key={m.size}
+                          className={
+                            isSelected
+                              ? 'bg-secondary-container/70 text-on-secondary-container font-semibold'
+                              : 'text-on-surface'
+                          }
+                        >
+                          <td className="px-md py-xs tabular-nums">{m.size}&quot;</td>
+                          <td className="px-md py-xs tabular-nums">
+                            {m.maxCg.toLocaleString()}
+                          </td>
+                          <td className="px-md py-xs tabular-nums">{m.c1.toFixed(1)}</td>
+                          <td className="px-md py-xs text-right font-label text-[11px]">
+                            {isSelected
+                              ? 'Selected'
+                              : fits
+                              ? 'Oversized'
+                              : 'Undersized'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       </div>

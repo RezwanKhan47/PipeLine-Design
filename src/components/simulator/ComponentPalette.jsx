@@ -13,6 +13,36 @@ const TURBINE_G_BY_SIZE = {
   12: 'G-4000',
 };
 
+export const METER_RATING_OPTIONS = {
+  diaphragm_meter: {
+    all: ['G-1.6', 'G-2.5', 'G-4', 'G-6', 'G-10', 'G-16', 'G-25', 'G-40', 'G-65'],
+    bySize: {
+      '3/4"': ['G-1.6', 'G-2.5', 'G-4'],
+      '1"': ['G-6', 'G-10', 'G-16'],
+      '2"': ['G-25', 'G-40', 'G-65'],
+    },
+  },
+  rotary_meter: {
+    all: ['G-10', 'G-16', 'G-25', 'G-40', 'G-65'],
+    bySize: {
+      '3/4"': ['G-10', 'G-16', 'G-25'],
+      '2"': ['G-40', 'G-65'],
+    },
+  },
+};
+
+const VALVE_SIZES_WITH_FRAC = [
+  { value: '3/4"', nominalSize: 0.75 },
+  { value: '1"', nominalSize: 1 },
+  { value: '2"', nominalSize: 2 },
+  { value: '3"', nominalSize: 3 },
+  { value: '4"', nominalSize: 4 },
+  { value: '6"', nominalSize: 6 },
+  { value: '8"', nominalSize: 8 },
+  { value: '10"', nominalSize: 10 },
+  { value: '12"', nominalSize: 12 },
+];
+
 export const COMPONENT_SIZE_OPTIONS = {
   drs: STANDARD_PIPE_SIZES.filter((s) => s >= 2).map((s) => ({
     value: `${s}"`,
@@ -26,11 +56,17 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: 'OUTLET SOURCE',
     sublabel: `${s}" ANSI 150#`,
   })),
-  tee: STANDARD_PIPE_SIZES.map((s) => ({
+  elbow: [1, 2, 3, 4, 6, 8, 10, 12].map((s) => ({
+    value: `${s}"`,
+    nominalSize: s,
+    label: `${s}" Elbow`,
+    sublabel: `${s}" 90° Elbow (Sch-40)`,
+  })),
+  tee: [1, 2, 3, 4, 6, 8, 10, 12].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
     label: `${s}" Tee`,
-    sublabel: `${s}" Sch-40`,
+    sublabel: `${s}" Equal Tee (Sch-40)`,
   })),
   reducer: STANDARD_PIPE_SIZES.map((s) => ({
     value: `${s}"`,
@@ -50,11 +86,32 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: `${s}" IJ`,
     sublabel: `${s}" ANSI 150#`,
   })),
-  bv: STANDARD_PIPE_SIZES.map((s) => ({
+  bv: [
+    { value: '3/4"', nominalSize: 0.75, label: '3/4" BV', sublabel: '3/4" Full-Bore Ball Valve' },
+    ...STANDARD_PIPE_SIZES.map((s) => ({
+      value: `${s}"`,
+      nominalSize: s,
+      label: `${s}" BV`,
+      sublabel: `${s}" Full-Bore Ball Valve`,
+    })),
+  ],
+  check_valve: VALVE_SIZES_WITH_FRAC.map((s) => ({
+    value: s.value,
+    nominalSize: s.nominalSize,
+    label: `${s.value} CV`,
+    sublabel: `${s.value} 150# Check Valve`,
+  })),
+  globe_valve: VALVE_SIZES_WITH_FRAC.map((s) => ({
+    value: s.value,
+    nominalSize: s.nominalSize,
+    label: `${s.value} GV`,
+    sublabel: `${s.value} 150# Globe Valve`,
+  })),
+  butterfly_valve: [2, 3, 4, 6, 8, 10, 12].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
-    label: `${s}" BV`,
-    sublabel: `${s}" Full-Bore Ball Valve`,
+    label: `${s}" BFV`,
+    sublabel: `${s}" 150# Butterfly Valve`,
   })),
   fs: [2, 3, 4, 6, 8, 10].map((s) => ({
     value: `${s}"`,
@@ -68,19 +125,19 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: `${s}" Filter`,
     sublabel: `${s}" 5µm Dry Gas Filter`,
   })),
-  ssv: [2, 3, 4, 6].map((s) => ({
+  ssv: [2, 3, 4, 6, 8, 10, 12].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
     label: `${s}" SSV`,
     sublabel: `${s}" Slam-Shut Valve`,
   })),
-  reg: [1, 2, 3, 4, 6].map((s) => ({
+  reg: [1, 2, 3, 4, 6, 8, 10, 12].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
     label: `${s}" Regulator`,
     sublabel: `${s}" 150# Pilot Regulator`,
   })),
-  reg_ssv: [1, 2, 3, 4, 6].map((s) => ({
+  reg_ssv: [1, 2, 3, 4, 6, 8, 10, 12].map((s) => ({
     value: `${s}"`,
     nominalSize: s,
     label: `${s}" Reg + SSV`,
@@ -104,6 +161,15 @@ export const COMPONENT_SIZE_OPTIONS = {
     label: `${s}" ${TURBINE_G_BY_SIZE[s] || 'G-250'} + EVC`,
     sublabel: `${s}" Turbine Meter`,
   })),
+  diaphragm_meter: [
+    { value: '3/4"', nominalSize: 0.75, gSize: 'G-4', label: '3/4" G-4 Diaphragm', sublabel: '3/4" G-4 Diaphragm Meter' },
+    { value: '1"', nominalSize: 1, gSize: 'G-10', label: '1" G-10 Diaphragm', sublabel: '1" G-10 Diaphragm Meter' },
+    { value: '2"', nominalSize: 2, gSize: 'G-40', label: '2" G-40 Diaphragm', sublabel: '2" G-40 Diaphragm Meter' },
+  ],
+  rotary_meter: [
+    { value: '3/4"', nominalSize: 0.75, gSize: 'G-25', label: '3/4" G-25 Rotary', sublabel: '3/4" G-25 Rotary Meter' },
+    { value: '2"', nominalSize: 2, gSize: 'G-40', label: '2" G-40 Rotary', sublabel: '2" G-40 Rotary Meter' },
+  ],
   purging_point: [
     { value: '1/2"', nominalSize: 0.5, label: '1/2" PURGE', sublabel: '1/2" 150# Purging Point' },
     { value: '1"', nominalSize: 1, label: '1" PURGE', sublabel: '1" 150# Purging Point' },
@@ -173,15 +239,38 @@ export const PALETTE_GROUPS = [
     title: 'Piping & Fittings',
     items: [
       {
-        type: 'tee',
-        name: 'Pipe / 90° Elbow / Tee',
-        defaultLabel: '6" Tee',
-        defaultSublabel: '6" Sch-40',
+        type: 'elbow',
+        name: '90° Elbow',
+        defaultLabel: '6" Elbow',
+        defaultSublabel: '6" 90° Elbow (Sch-40)',
         defaultSize: '6"',
         defaultZone: 'regulated',
         icon: (
           <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
-            <line x1="2" y1="12" x2="22" y2="12" stroke="#475569" strokeWidth="3" strokeLinecap="round" />
+            <path
+              d="M4 9H12C14.2 9 15 9.8 15 12V20"
+              fill="none"
+              stroke="#475569"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <line x1="4" y1="6" x2="4" y2="12" stroke="#2563EB" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="12" y1="20" x2="18" y2="20" stroke="#2563EB" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        ),
+      },
+      {
+        type: 'tee',
+        name: 'Tee (Equal Tee)',
+        defaultLabel: '6" Tee',
+        defaultSublabel: '6" Equal Tee (Sch-40)',
+        defaultSize: '6"',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <line x1="3" y1="9" x2="21" y2="9" stroke="#475569" strokeWidth="2.8" strokeLinecap="round" />
+            <line x1="12" y1="9" x2="12" y2="20" stroke="#475569" strokeWidth="2.8" strokeLinecap="round" />
+            <circle cx="12" cy="9" r="2.2" fill="#2563EB" />
           </svg>
         ),
       },
@@ -230,6 +319,56 @@ export const PALETTE_GROUPS = [
             <polygon points="4,7 12,12 4,17" fill="#EFF6FF" stroke="#2563EB" strokeWidth="1.5" />
             <polygon points="20,7 12,12 20,17" fill="#EFF6FF" stroke="#2563EB" strokeWidth="1.5" />
             <circle cx="12" cy="12" r="2.5" fill="#2563EB" />
+          </svg>
+        ),
+      },
+      {
+        type: 'check_valve',
+        name: 'Check Valve',
+        defaultLabel: '4" CV',
+        defaultSublabel: '4" 150# Check Valve',
+        defaultSize: '4"',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <line x1="6" y1="8" x2="6" y2="19" stroke="#475569" strokeWidth="1.7" />
+            <line x1="18" y1="8" x2="18" y2="19" stroke="#475569" strokeWidth="1.7" />
+            <circle cx="8" cy="10" r="1.8" fill="#FFFFFF" stroke="#2563EB" strokeWidth="1.3" />
+            <line x1="9.3" y1="11.2" x2="18" y2="19" stroke="#2563EB" strokeWidth="1.7" />
+            <path d="M8 4.5H16M13.5 2.5L16.5 4.5L13.5 6.5" fill="none" stroke="#2563EB" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ),
+      },
+      {
+        type: 'globe_valve',
+        name: 'Globe Valve',
+        defaultLabel: '4" GV',
+        defaultSublabel: '4" 150# Globe Valve',
+        defaultSize: '4"',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <polygon points="4,9 12,14 4,19" fill="#ECFDF5" stroke="#059669" strokeWidth="1.5" />
+            <polygon points="20,9 12,14 20,19" fill="#ECFDF5" stroke="#059669" strokeWidth="1.5" />
+            <circle cx="12" cy="14" r="3" fill="#059669" />
+            <line x1="12" y1="11" x2="12" y2="5.5" stroke="#059669" strokeWidth="1.5" />
+            <line x1="8" y1="5.5" x2="16" y2="5.5" stroke="#059669" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        ),
+      },
+      {
+        type: 'butterfly_valve',
+        name: 'Butterfly Valve',
+        defaultLabel: '6" BFV',
+        defaultSublabel: '6" 150# Butterfly Valve',
+        defaultSize: '6"',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <line x1="6" y1="6" x2="6" y2="18" stroke="#475569" strokeWidth="1.7" />
+            <line x1="18" y1="6" x2="18" y2="18" stroke="#475569" strokeWidth="1.7" />
+            <line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#059669" strokeWidth="2.6" strokeLinecap="round" />
+            <circle cx="12" cy="12" r="2.8" fill="#059669" stroke="#FFFFFF" strokeWidth="1" />
           </svg>
         ),
       },
@@ -381,6 +520,40 @@ export const PALETTE_GROUPS = [
         ),
       },
       {
+        type: 'diaphragm_meter',
+        name: 'Diaphragm Meter',
+        defaultLabel: '1" G-10 Diaphragm',
+        defaultSublabel: '1" G-10 Diaphragm Meter',
+        defaultSize: '1"',
+        defaultRating: 'G-10',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <rect x="4" y="5" width="16" height="14" rx="2" fill="#EEF2FF" stroke="#4F46E5" strokeWidth="1.6" />
+            <text x="12" y="15.5" textAnchor="middle" fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="700" fill="#4F46E5">
+              D
+            </text>
+          </svg>
+        ),
+      },
+      {
+        type: 'rotary_meter',
+        name: 'Rotary Meter',
+        defaultLabel: '2" G-40 Rotary',
+        defaultSublabel: '2" G-40 Rotary Meter',
+        defaultSize: '2"',
+        defaultRating: 'G-40',
+        defaultZone: 'regulated',
+        icon: (
+          <svg width="24" height="24" viewBox="0 0 24 24" className="shrink-0">
+            <rect x="4" y="5" width="16" height="14" rx="2" fill="#ECFEFF" stroke="#0891B2" strokeWidth="1.6" />
+            <text x="12" y="15.5" textAnchor="middle" fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="700" fill="#0891B2">
+              R
+            </text>
+          </svg>
+        ),
+      },
+      {
         type: 'sensing_tool',
         name: '10D Sensing Line',
         isTool: true,
@@ -407,7 +580,12 @@ export const PALETTE_GROUPS = [
 export default function ComponentPalette() {
   const [query, setQuery] = useState('');
   const [selectedSizes, setSelectedSizes] = useState({});
+  const [selectedRatings, setSelectedRatings] = useState({
+    diaphragm_meter: 'G-10',
+    rotary_meter: 'G-40',
+  });
   const addNodeFromPalette = useCmsStore((s) => s.addNodeFromPalette);
+  const setDraggingPaletteType = useCmsStore((s) => s.setDraggingPaletteType);
   const sensingDrawMode = useCmsStore((s) => s.sensingDrawMode);
   const setSensingDrawMode = useCmsStore((s) => s.setSensingDrawMode);
   const defaultSensingSize = useCmsStore((s) => s.defaultSensingSize || '1/2"');
@@ -427,6 +605,15 @@ export default function ComponentPalette() {
 
   const buildPayload = (item) => {
     const sizeSpec = getSizeSpec(item);
+    const ratingCfg = METER_RATING_OPTIONS[item.type];
+    const activeVal = sizeSpec?.value || item.defaultSize;
+    const allowedRatings = ratingCfg?.bySize?.[activeVal] || ratingCfg?.all || null;
+    const savedRating = selectedRatings[item.type] || item.defaultRating;
+    const resolvedRating = allowedRatings
+      ? allowedRatings.includes(savedRating)
+        ? savedRating
+        : allowedRatings[0]
+      : undefined;
     return {
       type: item.type,
       name: item.name,
@@ -435,12 +622,18 @@ export default function ComponentPalette() {
       defaultSize: sizeSpec?.nominalSize ?? 4,
       defaultZone: item.defaultZone,
       selectedSizeSpec: sizeSpec,
+      selectedRating: resolvedRating,
     };
   };
 
   const handleDragStart = (e, item) => {
+    setDraggingPaletteType(item.type);
     e.dataTransfer.setData('application/cms-node', JSON.stringify(buildPayload(item)));
     e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const handleDragEnd = () => {
+    setDraggingPaletteType(null);
   };
 
   const handleQuickAdd = (item) => {
@@ -451,14 +644,14 @@ export default function ComponentPalette() {
   return (
     <aside
       style={{ width: '264px' }}
-      className="h-full shrink-0 bg-surface border-r border-outline flex flex-col overflow-hidden"
+      className="h-full shrink-0 bg-surface border-r border-outline flex flex-col overflow-hidden cursor-default select-none"
     >
       <div className="p-md border-b border-outline shrink-0">
-        <label className="flex flex-col">
+        <label className="flex flex-col cursor-default">
           <span className="sr-only">Search valves, meters</span>
           <div className="flex items-center gap-sm bg-surface-container-low border border-outline rounded-sm px-sm py-xs focus-within:border-primary focus-within:bg-surface">
             <span
-              className="material-symbols-outlined text-headline-md text-on-surface-variant"
+              className="material-symbols-outlined text-headline-md text-on-surface-variant cursor-default"
               aria-hidden="true"
             >
               search
@@ -469,7 +662,7 @@ export default function ComponentPalette() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search valves, meters..."
-              className="w-full border-0 bg-transparent p-0 font-body text-body-sm text-on-surface placeholder:text-muted focus:ring-0"
+              className="w-full border-0 bg-transparent p-0 font-body text-body-sm text-on-surface placeholder:text-muted focus:ring-0 cursor-text select-text"
             />
           </div>
         </label>
@@ -477,7 +670,7 @@ export default function ComponentPalette() {
 
       <div
         id="palette-list"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scrollbar p-md flex flex-col gap-lg"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scrollbar p-md flex flex-col gap-lg cursor-default select-none"
       >
         {PALETTE_GROUPS.map((group) => {
           const visibleItems = group.items.filter(
@@ -487,7 +680,7 @@ export default function ComponentPalette() {
 
           return (
             <div key={group.title} className="flex flex-col gap-xs">
-              <h2 className="font-label text-label-sm uppercase text-on-surface-variant px-xs">
+              <h2 className="font-label text-label-sm uppercase text-on-surface-variant px-xs cursor-default select-none">
                 {group.title}
               </h2>
               {visibleItems.map((item) => {
@@ -495,17 +688,17 @@ export default function ComponentPalette() {
                   return (
                     <div
                       key={item.name}
-                      className={`w-full border rounded-sm p-sm flex flex-col gap-xs transition-colors ${
+                      className={`w-full border rounded-sm p-sm flex flex-col gap-xs transition-colors select-none ${
                         sensingDrawMode
                           ? 'bg-tertiary-container border-tertiary text-on-tertiary-container'
-                          : 'bg-surface border-outline hover:border-tertiary hover:bg-tertiary-container/40 text-on-surface'
+                          : 'bg-surface border-outline hover:border-blue-400 hover:bg-slate-50 dark:hover:bg-surface-container text-on-surface'
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => setSensingDrawMode(!sensingDrawMode)}
                         title="Click any pipe to tap, click to add bends, then click an SSV or Regulator sensing port (Shortcut: S)"
-                        className="w-full text-left flex items-center justify-between gap-sm"
+                        className="w-full text-left flex items-center justify-between gap-sm cursor-pointer"
                       >
                         <div className="flex items-center gap-sm min-w-0">
                           {item.icon}
@@ -533,7 +726,7 @@ export default function ComponentPalette() {
                           onChange={(e) =>
                             setDefaultSensingConfig({ sensingSize: e.target.value })
                           }
-                          className="bg-surface-container-low border border-outline rounded-xs pl-2 pr-7 py-0.5 font-mono text-[11px] text-on-surface focus:border-primary focus:ring-0"
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2 pr-7 py-0.5 font-mono text-[11px] text-on-surface focus:border-primary focus:ring-0 cursor-pointer"
                         >
                           {['1/2"', '3/4"', '1"'].map((sz) => (
                             <option key={sz} value={sz}>
@@ -547,7 +740,7 @@ export default function ComponentPalette() {
                           onChange={(e) =>
                             setDefaultSensingConfig({ oletType: e.target.value })
                           }
-                          className="bg-surface-container-low border border-outline rounded-xs pl-2 pr-7 py-0.5 font-mono text-[11px] text-on-surface focus:border-primary focus:ring-0"
+                          className="bg-surface-container-low border border-outline rounded-xs pl-2 pr-7 py-0.5 font-mono text-[11px] text-on-surface focus:border-primary focus:ring-0 cursor-pointer"
                         >
                           {['TOL', 'WOL', 'SOL'].map((ol) => (
                             <option key={ol} value={ol}>
@@ -562,22 +755,38 @@ export default function ComponentPalette() {
 
                 const options = COMPONENT_SIZE_OPTIONS[item.type] || [];
                 const activeVal = selectedSizes[item.type] || item.defaultSize;
+                const isPipeMounted =
+                  item.type === 'pg' ||
+                  item.type === 'rv' ||
+                  item.type === 'purging_point';
 
                 return (
                   <div
                     key={item.name}
                     draggable
                     onDragStart={(e) => handleDragStart(e, item)}
+                    onDragEnd={handleDragEnd}
                     onDoubleClick={() => handleQuickAdd(item)}
-                    title="Select size, then drag onto canvas or click + to add"
-                    className="bg-surface border border-outline rounded-sm p-sm flex flex-col gap-xs hover:border-primary hover:bg-primary-container/40 cursor-grab active:cursor-grabbing transition-colors"
+                    title={
+                      isPipeMounted
+                        ? 'Drag directly onto any pipeline to mount, or click + to add'
+                        : 'Select size, then drag onto canvas or click + to add'
+                    }
+                    className="bg-surface border border-outline rounded-sm p-sm flex flex-col gap-xs hover:bg-slate-50 dark:hover:bg-surface-container hover:border-blue-400 cursor-grab active:cursor-grabbing select-none transition-colors"
                   >
                     <div className="flex items-center justify-between gap-sm">
                       <div className="flex items-center gap-sm min-w-0">
                         {item.icon}
-                        <span className="font-label text-label-md text-on-surface truncate">
-                          {item.name}
-                        </span>
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-label text-label-md text-on-surface truncate">
+                            {item.name}
+                          </span>
+                          {isPipeMounted && (
+                            <span className="font-body text-[10px] text-on-surface-variant truncate">
+                              Drag onto pipe to mount
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -586,7 +795,7 @@ export default function ComponentPalette() {
                           handleQuickAdd(item);
                         }}
                         title={`Add ${activeVal} ${item.name} to canvas`}
-                        className="w-6 h-6 rounded-xs bg-surface-container hover:bg-primary hover:text-on-primary text-on-surface-variant flex items-center justify-center shrink-0 transition-colors"
+                        className="w-6 h-6 rounded-xs bg-surface-container hover:bg-primary hover:text-on-primary text-on-surface-variant flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                       >
                         <span className="material-symbols-outlined text-body-md">
                           add
@@ -596,30 +805,74 @@ export default function ComponentPalette() {
 
                     {options.length > 0 && (
                       <div
-                        className="flex items-center justify-between gap-sm pl-8"
+                        className="flex flex-col gap-1 pl-8"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <span className="font-label text-label-sm text-on-surface-variant">
-                          Size
-                        </span>
-                        <select
-                          aria-label={`${item.name} size`}
-                          value={activeVal}
-                          onChange={(e) =>
-                            setSelectedSizes((prev) => ({
-                              ...prev,
-                              [item.type]: e.target.value,
-                            }))
-                          }
-                          className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-0.5 min-w-[74px] font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0"
-                        >
-                          {options.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.value}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex items-center justify-between gap-sm">
+                          <span className="font-label text-label-sm text-on-surface-variant">
+                            Size
+                          </span>
+                          <select
+                            aria-label={`${item.name} size`}
+                            value={activeVal}
+                            onChange={(e) => {
+                              const nextSize = e.target.value;
+                              setSelectedSizes((prev) => ({
+                                ...prev,
+                                [item.type]: nextSize,
+                              }));
+                              const ratingCfg = METER_RATING_OPTIONS[item.type];
+                              const nextAllowed = ratingCfg?.bySize?.[nextSize];
+                              if (nextAllowed && !nextAllowed.includes(selectedRatings[item.type])) {
+                                setSelectedRatings((prev) => ({
+                                  ...prev,
+                                  [item.type]: nextAllowed[0],
+                                }));
+                              }
+                            }}
+                            className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-0.5 min-w-[74px] font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0 cursor-pointer"
+                          >
+                            {options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.value}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {METER_RATING_OPTIONS[item.type] && (() => {
+                          const rList =
+                            METER_RATING_OPTIONS[item.type].bySize?.[activeVal] ||
+                            METER_RATING_OPTIONS[item.type].all;
+                          const currR = rList.includes(selectedRatings[item.type])
+                            ? selectedRatings[item.type]
+                            : rList[0];
+                          return (
+                            <div className="flex items-center justify-between gap-sm">
+                              <span className="font-label text-label-sm text-on-surface-variant">
+                                Rating
+                              </span>
+                              <select
+                                aria-label={`${item.name} G-rating`}
+                                value={currR}
+                                onChange={(e) =>
+                                  setSelectedRatings((prev) => ({
+                                    ...prev,
+                                    [item.type]: e.target.value,
+                                  }))
+                                }
+                                className="bg-surface-container-low border border-outline rounded-xs pl-2.5 pr-8 py-0.5 min-w-[74px] font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0 cursor-pointer"
+                              >
+                                {rList.map((r) => (
+                                  <option key={r} value={r}>
+                                    {r}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>

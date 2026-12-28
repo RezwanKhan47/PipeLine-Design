@@ -1,6 +1,6 @@
 import { lookupCmsClassification, selectSch40Pipe } from '../catalogs/cmsCatalog.js';
 import { selectMeterForCapacity } from '../catalogs/meterCatalog.js';
-import { selectRegulatorBody } from '../catalogs/regulatorCatalog.js';
+import { getBrandById, selectRegulatorBody } from './regulatorCatalog.js';
 
 const M3_TO_SCF = 35.3147;
 
@@ -186,14 +186,17 @@ export function calculatePipeSizing(totalLoadM3Hr, constants, reqPressurePsig) {
  * Universal gas sizing formula (Fisher Cg method):
  *   Q_scfh = sqrt(520 / (G * T)) * Cg * P1 * sin((3417 / C1) * sqrt(dP / P1))_deg
  * Strictly uses decoupled P1_psia and P2_psia.
+ * Supports two C1 modes:
+ *   - 'standard' (default): uses constants.valveC1 (default 35, Excel Sheet Standard)
+ *   - 'table': evaluates each brand/size model using its exact C1 from REGULATOR_CATALOG
  */
 export function calculateRegulatorSizing(
   totalLoadM3Hr,
   constants,
   reqPressurePsig,
   outletNominalSize,
-  regulatorBrand = 'fisher',
-  regulatorModelId = 'fisher-ezr'
+  regulatorBrand = 'fisher_ezr',
+  regulatorModelId = 'fisher_ezr'
 ) {
   const { regulatorP1Psig, regulatorP2Psig, p1Psia, p2Psia } = resolvePressures(
     constants,
@@ -202,44 +205,110 @@ export function calculateRegulatorSizing(
 
   const safetyMargin = Math.max(1, Number(constants.safetyMargin) || 1.3);
   const sg = Math.max(0.1, Number(constants.specificGravity) || 0.5817);
-  const c1 = Math.max(10, Number(constants.valveC1) || 35);
+  const fixedC1 = Math.max(10, Number(constants.valveCoeffC1 ?? constants.valveC1) || 35);
+  const c1Mode = constants.c1Mode === 'table' ? 'table' : 'fixed';
   const tempR = Math.max(400, Number(constants.gasTempRankine) || 520);
 
   const deltaP = Math.max(0.5, p1Psia - p2Psia);
   const dropRatio = deltaP / p1Psia;
-  const isCritical = dropRatio >= 0.55;
-
-  const degAngle = Math.min(90, (3417 / c1) * Math.sqrt(dropRatio));
-  const sinTerm = isCritical ? 1.0 : Math.sin((degAngle * Math.PI) / 180);
   const gasCorrection = Math.sqrt(520 / (sg * tempR));
-
   const designFlowScfh = totalLoadM3Hr * safetyMargin * M3_TO_SCF;
-  const denom = gasCorrection * p1Psia * Math.max(0.05, sinTerm);
-  const requiredCg = designFlowScfh > 0 ? designFlowScfh / denom : 0;
 
-  const selectedRegulator = selectRegulatorBody(requiredCg, regulatorBrand, regulatorModelId);
+  const evalCgForC1 = (c1Val) => {
+    const rawDeg = (3417 / c1Val) * Math.sqrt(dropRatio);
+    const degAngle = Math.min(90, rawDeg);
+    const isCritical = dropRatio >= 0.55 || rawDeg >= 90;
+    const sinTerm = isCritical ? 1.0 : Math.sin((degAngle * Math.PI) / 180);
+    const denom = gasCorrection * p1Psia * Math.max(0.05, sinTerm);
+    const requiredCg = designFlowScfh > 0 ? designFlowScfh / denom : 0;
+    return { requiredCg, degAngle, isCritical, c1: c1Val };
+  };
+
+  const brand = getBrandById(constants.regulatorBrand || regulatorBrand);
+  let solved;
+  let chosenModel;
+
+  if (c1Mode === 'table') {
+    // Evaluate smallest-to-largest using each size's exact table C1
+    for (const model of brand.models) {
+      const candidate = evalCgForC1(model.c1);
+      if (candidate.requiredCg <= model.maxCg) {
+        solved = candidate;
+        chosenModel = model;
+        break;
+      }
+    }
+    if (!chosenModel) {
+      chosenModel = brand.models[brand.models.length - 1];
+      solved = evalCgForC1(chosenModel.c1);
+    }
+  } else {
+    solved = evalCgForC1(fixedC1);
+    chosenModel =
+      brand.models.find((m) => m.maxCg >= solved.requiredCg) ||
+      brand.models[brand.models.length - 1];
+  }
+
+  const selectedRegulator = selectRegulatorBody(
+    solved.requiredCg,
+    brand.id,
+    regulatorModelId,
+    chosenModel
+  );
+  const isOversized = solved.requiredCg > chosenModel.maxCg;
+  const regulatorLoadPct = Number(
+    ((solved.requiredCg / Math.max(1, chosenModel.maxCg)) * 100).toFixed(1)
+  );
+  const loadStatus =
+    regulatorLoadPct > 95 || isOversized
+      ? 'red'
+      : regulatorLoadPct >= 20 && regulatorLoadPct <= 80
+      ? 'green'
+      : 'amber';
+
   const sensingLineFactor = [4, 5, 7, 10].includes(Number(constants.sensingLineFactor))
     ? Number(constants.sensingLineFactor)
     : 10;
   const sensingLineInches = Math.round(sensingLineFactor * outletNominalSize);
 
+  const effectiveC1 = Number(solved.c1.toFixed(1));
+
   return {
+    brandId: brand.id,
+    brandName: brand.name,
+    selectedSizeInch: chosenModel.size,
+    maxCg: chosenModel.maxCg,
+    modelC1: chosenModel.c1,
+    effectiveC1,
+    regulatorLoadPct,
+    loadStatus,
+    isOversized,
     p1Psig: regulatorP1Psig,
     p2Psig: regulatorP2Psig,
     p1Psia: Number(p1Psia.toFixed(2)),
     p2Psia: Number(p2Psia.toFixed(2)),
     deltaP: Number(deltaP.toFixed(2)),
     dropRatio: Number(dropRatio.toFixed(3)),
-    isCritical,
-    flowRegime: isCritical ? 'Critical Flow' : 'Sub-critical Flow',
-    degAngle: Number(degAngle.toFixed(2)),
-    c1,
-    requiredCg: Number(requiredCg.toFixed(2)),
-    selectedRegulator,
+    isCritical: solved.isCritical,
+    flowRegime: solved.isCritical ? 'Critical Flow' : 'Sub-critical Flow',
+    degAngle: Number(solved.degAngle.toFixed(2)),
+    c1: effectiveC1,
+    c1Mode,
+    standardC1: fixedC1,
+    fixedC1,
+    tableC1: chosenModel.c1,
+    requiredCg: Number(solved.requiredCg.toFixed(2)),
+    selectedRegulator: {
+      ...selectedRegulator,
+      utilizationPct: regulatorLoadPct,
+      loadStatus,
+      isOversized,
+    },
+    brandModels: brand.models,
     sensingLineFactor,
     sensingLineInches,
     sensingLineLabel: `${sensingLineFactor}D = ${sensingLineInches} inch`,
-    kpiSub: `Cg: ${requiredCg.toFixed(2)} · ${isCritical ? 'Critical Flow' : 'Sub-critical Flow'}`,
+    kpiSub: `Cg: ${solved.requiredCg.toFixed(2)} · ${solved.isCritical ? 'Critical Flow' : 'Sub-critical Flow'}`,
   };
 }
 
@@ -313,31 +382,41 @@ export function calculateMeterSizing(
       pfSource = 'auto';
     }
 
-    // Dependent meter equations (unchanged math, driven by flexible PF + multi-size choice)
+    // Dependent meter equations (unchanged math, driven by flexible PF + per-run meterType + multi-size choice)
+    const runMeterType =
+      run.meterType === 'diaphragm' || run.meterType === 'rotary' || run.meterType === 'turbine'
+        ? run.meterType
+        : meterFamily || 'turbine';
     const equivalentLineFlow = stdFlow / pressureFactor;
     const recommendedCapacity = equivalentLineFlow / loadFactor;
     const preferredSize = run.selectedMeterPipeSize ?? run.selectedMeterSize ?? null;
     const selectedMeter = selectMeterForCapacity(
       recommendedCapacity,
-      meterFamily,
+      runMeterType,
       preferredSize
     );
     const selectedPipeSize = selectedMeter.nominalSize;
+    const selectedSizeLabel = selectedMeter.sizeLabel || `${selectedPipeSize}"`;
     const availableSizes = selectedMeter.availableSizes || [selectedPipeSize];
+    const availableSizeLabels = selectedMeter.availableSizeLabels || availableSizes.map((s) => `${s}"`);
     const headerMatchSize =
       outletHeaderNominalSize != null &&
       availableSizes.includes(Number(outletHeaderNominalSize))
         ? Number(outletHeaderNominalSize)
         : null;
-    const before3DInch = Math.round(selectedMeter.straightBeforeD * selectedPipeSize);
-    const after5DInch = Math.round(selectedMeter.straightAfterD * selectedPipeSize);
+    const isTurbine = runMeterType === 'turbine';
+    const before3DInch = isTurbine ? Math.round(selectedMeter.straightBeforeD * selectedPipeSize) : 0;
+    const after5DInch = isTurbine ? Math.round(selectedMeter.straightAfterD * selectedPipeSize) : 0;
     const meterLoadPct =
       selectedMeter.qMax > 0 ? (equivalentLineFlow / selectedMeter.qMax) * 100 : 0;
+    const exceedsTypeCapacity = Boolean(selectedMeter.exceedsTypeCapacity);
+    const isLowFlowForTurbine = isTurbine && recommendedCapacity > 0 && recommendedCapacity < 16;
 
     return {
       id: run.id || `run-${idx + 1}`,
       index: idx + 1,
       label: run.label || `Run ${idx + 1}`,
+      meterType: runMeterType,
       stdFlowM3Hr: stdFlow,
       basePsia: Number(basePsia.toFixed(4)),
       effectiveLinePsig: Number(effectiveLinePsig.toFixed(2)),
@@ -352,18 +431,24 @@ export function calculateMeterSizing(
       maxFlow: selectedMeter.maxFlow || selectedMeter.qMax,
       ansiClass: selectedMeter.ansiClass,
       availableSizes,
+      availableSizeLabels,
       selectedPipeSize,
+      selectedSizeLabel,
       headerMatchSize,
       before3DInch,
       after5DInch,
       isCustomSize: Boolean(selectedMeter.isCustomSize),
+      exceedsTypeCapacity,
+      isLowFlowForTurbine,
       selectedMeter,
       selectedMeterSize: selectedPipeSize,
       outletHeaderNominalSize,
       beforeInches: before3DInch,
       afterInches: after5DInch,
       meterLoadPct: Number(meterLoadPct.toFixed(1)),
-      straightPipeSummary: `Before ${selectedMeter.straightBeforeD}D: ${before3DInch}" · After ${selectedMeter.straightAfterD}D: ${after5DInch}"`,
+      straightPipeSummary: isTurbine
+        ? `Before ${selectedMeter.straightBeforeD}D: ${before3DInch}" · After ${selectedMeter.straightAfterD}D: ${after5DInch}"`
+        : 'Not strictly required (PD Meter)',
     };
   });
 
@@ -398,8 +483,8 @@ export function runFullCalculation({
   sourcePressure,
   reqPressure,
   constants,
-  regulatorBrand = 'fisher',
-  regulatorModelId = 'fisher-ezr',
+  regulatorBrand = 'fisher_ezr',
+  regulatorModelId = 'fisher_ezr',
   meterFamily = 'turbine',
 }) {
   const { minOperatingPressurePsig, regulatorP1Psig, regulatorP2Psig } = resolvePressures(
@@ -440,17 +525,31 @@ export function runFullCalculation({
       `Gas velocity (${pipeSizing.displayVelocity} ft/s) exceeds limiting velocity (${pipeSizing.limitingVelocity} ft/s).`
     );
   }
-  if (!regulatorSizing.selectedRegulator.withinCapacity) {
+  if (regulatorSizing.isOversized || !regulatorSizing.selectedRegulator.withinCapacity) {
     warnings.push(
-      `Required Cg (${regulatorSizing.requiredCg}) exceeds max Cg of selected regulator series.`
+      `Required Cg (${regulatorSizing.requiredCg}) exceeds max Cg (${regulatorSizing.maxCg.toLocaleString()}) of ${regulatorSizing.brandName}. Consider a larger brand/model (e.g., Mooney 10"/12") or parallel regulator runs.`
     );
   }
+
+  const regulator = {
+    brandId: regulatorSizing.brandId,
+    brandName: regulatorSizing.brandName,
+    selectedSizeInch: regulatorSizing.selectedSizeInch,
+    maxCg: regulatorSizing.maxCg,
+    modelC1: regulatorSizing.modelC1,
+    effectiveC1: regulatorSizing.effectiveC1,
+    c1Mode: regulatorSizing.c1Mode,
+    regulatorLoadPct: regulatorSizing.regulatorLoadPct,
+    loadStatus: regulatorSizing.loadStatus,
+    isOversized: regulatorSizing.isOversized,
+  };
 
   return {
     totalLoad,
     cmsClass,
     pipeSizing,
     regulatorSizing,
+    regulator,
     meterSizing,
     warnings,
   };

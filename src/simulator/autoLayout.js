@@ -63,11 +63,12 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       type: 'pg',
       x: 192,
       y: mainY - 46,
-      tapX: 192,
-      tapY: mainY,
       label: 'PG-1',
       sublabel: 'Inlet Gauge',
-      nominalSize: inletSize,
+      nominalSize: 0.5,
+      pgSize: '1/2"',
+      sizeOption: '1/2"',
+      oletType: 'TOL',
       zone: 'inlet',
       maxScale: Math.max(100, Math.ceil((sourcePressure * 1.5) / 20) * 20),
     },
@@ -123,9 +124,13 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       x: 450,
       y: mainY,
       label: `${regSize}" Regulator`,
-      sublabel: calcResults?.regulatorSizing?.selectedRegulator?.displayName || `${regSize}" 150# Pilot Regulator`,
-      series: calcResults?.regulatorSizing?.selectedRegulator?.series || 'Type EZR (Pilot Operated)',
-      brandName: calcResults?.regulatorSizing?.selectedRegulator?.brandName || 'Emerson Fisher',
+      sublabel: calcResults?.regulatorSizing?.selectedRegulator?.displayName || `${regSize}" 150# Fisher EZR`,
+      series: calcResults?.regulatorSizing?.selectedRegulator?.series || 'Fisher EZR (Pilot Operated)',
+      brandId: calcResults?.regulatorSizing?.brandId || 'fisher_ezr',
+      brandName: calcResults?.regulatorSizing?.selectedRegulator?.brandName || 'Fisher EZR',
+      maxCg: calcResults?.regulatorSizing?.maxCg || calcResults?.regulatorSizing?.selectedRegulator?.ratedCg || 2030,
+      ratedCg: calcResults?.regulatorSizing?.maxCg || calcResults?.regulatorSizing?.selectedRegulator?.ratedCg || 2030,
+      modelC1: calcResults?.regulatorSizing?.modelC1 || calcResults?.regulatorSizing?.tableC1 || 36.1,
       nominalSize: regSize,
       sizeOption: `${regSize}"`,
       ansiClass: '150#',
@@ -150,8 +155,6 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       type: 'rv',
       x: 550,
       y: mainY - 30,
-      tapX: 550,
-      tapY: mainY,
       label: '1" RV',
       sublabel: 'Token Relief Valve',
       nominalSize: 1,
@@ -165,11 +168,12 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       type: 'pg',
       x: 626,
       y: mainY - 46,
-      tapX: 626,
-      tapY: mainY,
       label: 'PG-2',
       sublabel: 'Outlet Gauge',
-      nominalSize: outletSize,
+      nominalSize: 0.5,
+      pgSize: '1/2"',
+      sizeOption: '1/2"',
+      oletType: 'TOL',
       zone: 'regulated',
       maxScale: Math.max(30, Math.ceil((reqPressure * 2) / 10) * 10),
     },
@@ -178,9 +182,12 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       type: 'tee',
       x: 670,
       y: mainY,
-      label: 'Header Manifold',
-      sublabel: `${outletSize}" Sch-40`,
+      rotation: runCount >= 2 ? 90 : 0,
+      label: `${outletSize}" Tee`,
+      sublabel: `${outletSize}" Equal Tee (Sch-40)`,
       nominalSize: outletSize,
+      sizeOption: `${outletSize}"`,
+      schedule: 'Sch-40',
       zone: 'regulated',
     },
   ];
@@ -216,15 +223,55 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
   const edges = [
     makeEdge({ id: 'e-drs-ij', from: 'drs-1', to: 'ij-1', zone: 'inlet', nominalSize: inletSize }),
     makeEdge({ id: 'e-ij-bv1', from: 'ij-1', to: 'bv-1', zone: 'inlet', nominalSize: inletSize }),
-    makeEdge({ id: 'e-ij-pg1', from: 'ij-1', sourcePort: 'right', to: 'pg-1', targetPort: 'bottom', kind: 'instrument', zone: 'inlet', nominalSize: inletSize }),
+    makeEdge({
+      id: 'e-ij-pg1',
+      from: 'e-ij-bv1',
+      sourcePort: 'tap',
+      to: 'pg-1',
+      targetPort: 'bottom',
+      kind: 'instrument',
+      wireType: 'pipe',
+      zone: 'inlet',
+      nominalSize: 0.5,
+      extra: { sourceNodeId: null, sourceTap: { edgeId: 'e-ij-bv1', t: 0.5833 } },
+    }),
     makeEdge({ id: 'e-bv1-dgf', from: 'bv-1', to: 'dgf-1', zone: 'inlet', nominalSize: inletSize }),
     makeEdge({ id: 'e-dgf-red', from: 'dgf-1', to: 'red-1', zone: 'inlet', nominalSize: inletSize }),
     makeEdge({ id: 'e-red-ssv', from: 'red-1', to: 'ssv-1', zone: 'inlet', nominalSize: regSize }),
     makeEdge({ id: 'e-ssv-reg', from: 'ssv-1', to: 'reg-1', zone: 'inlet', nominalSize: regSize }),
     makeEdge({ id: 'e-reg-exp', from: 'reg-1', to: 'exp-1', zone: 'regulated', nominalSize: outletSize }),
-    makeEdge({ id: 'e-exp-tee', from: 'exp-1', to: 'tee-1', zone: 'regulated', nominalSize: outletSize }),
-    makeEdge({ id: 'e-exp-rv', from: 'exp-1', sourcePort: 'right', to: 'rv-1', targetPort: 'bottom', kind: 'instrument', zone: 'regulated', nominalSize: 1 }),
-    makeEdge({ id: 'e-exp-pg2', from: 'exp-1', sourcePort: 'right', to: 'pg-2', targetPort: 'bottom', kind: 'instrument', zone: 'regulated', nominalSize: outletSize }),
+    makeEdge({
+      id: 'e-exp-tee',
+      from: 'exp-1',
+      to: 'tee-1',
+      targetPort: runCount >= 2 ? 'bottom' : 'left',
+      zone: 'regulated',
+      nominalSize: outletSize,
+    }),
+    makeEdge({
+      id: 'e-exp-rv',
+      from: 'e-exp-tee',
+      sourcePort: 'tap',
+      to: 'rv-1',
+      targetPort: 'bottom',
+      kind: 'instrument',
+      wireType: 'pipe',
+      zone: 'regulated',
+      nominalSize: 1,
+      extra: { sourceNodeId: null, sourceTap: { edgeId: 'e-exp-tee', t: 0.2353 } },
+    }),
+    makeEdge({
+      id: 'e-exp-pg2',
+      from: 'e-exp-tee',
+      sourcePort: 'tap',
+      to: 'pg-2',
+      targetPort: 'bottom',
+      kind: 'instrument',
+      wireType: 'pipe',
+      zone: 'regulated',
+      nominalSize: 0.5,
+      extra: { sourceNodeId: null, sourceTap: { edgeId: 'e-exp-tee', t: 0.7941 } },
+    }),
     makeEdge({
       id: 'e-sensing-ssv',
       from: 'exp-1',
@@ -270,10 +317,29 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
   runs.forEach((run, idx) => {
     const branchY = runCount === 1 ? mainY : firstBranchY + idx * branchSpacing;
     const meterSize = run.selectedPipeSize ?? run.selectedMeter.nominalSize;
+    const meterSizeLabel =
+      run.selectedSizeLabel ||
+      run.selectedMeter.sizeLabel ||
+      (Math.abs(Number(meterSize) - 0.75) < 0.01 ? '3/4"' : `${meterSize}"`);
     const gSize = run.rating || run.selectedMeter.gSize;
+    const runMeterType = run.meterType || run.selectedMeter?.meterType || 'turbine';
+    const meterNodeType =
+      runMeterType === 'diaphragm'
+        ? 'diaphragm_meter'
+        : runMeterType === 'rotary'
+        ? 'rotary_meter'
+        : 'tm';
+    const meterLabel =
+      meterNodeType === 'diaphragm_meter'
+        ? `${meterSizeLabel} ${gSize} Diaphragm`
+        : meterNodeType === 'rotary_meter'
+        ? `${meterSizeLabel} ${gSize} Rotary`
+        : `${meterSizeLabel} ${gSize} + EVC`;
+    const meterWithFlange =
+      meterNodeType === 'diaphragm_meter' ? Number(meterSize) >= 2 : true;
     const runId = run.id || `run-${idx + 1}`;
     const bvUpId = `bv-up-${idx + 1}`;
-    const tmId = `tm-${idx + 1}`;
+    const tmId = `${meterNodeType === 'tm' ? 'tm' : meterNodeType}-${idx + 1}`;
     const bvDownId = `bv-dn-${idx + 1}`;
     const outId = `out-${idx + 1}`;
 
@@ -283,10 +349,10 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         type: 'bv',
         x: 734,
         y: branchY,
-        label: `${meterSize}" BV-${idx * 2 + 2}`,
+        label: `${meterSizeLabel} BV-${idx * 2 + 2}`,
         sublabel: `${run.label} Inlet Valve`,
         nominalSize: meterSize,
-        sizeOption: `${meterSize}"`,
+        sizeOption: meterSizeLabel,
         ansiClass: '150#',
         withFlange: true,
         zone: 'regulated',
@@ -295,16 +361,17 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
       },
       {
         id: tmId,
-        type: 'tm',
+        type: meterNodeType,
         x: 822,
         y: branchY,
-        label: `${meterSize}" ${gSize} + EVC`,
-        sublabel: `${run.label} Meter Run`,
+        label: meterLabel,
+        sublabel: `${run.label} ${run.selectedMeter?.familyLabel || 'Meter'} Run`,
         nominalSize: meterSize,
-        sizeOption: `${meterSize}"`,
+        sizeOption: meterSizeLabel,
         ansiClass: '150#',
-        withFlange: true,
+        withFlange: meterWithFlange,
         gSize,
+        rating: gSize,
         zone: 'regulated',
         runId,
         designStdFlow: run.stdFlowM3Hr,
@@ -317,10 +384,10 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         type: 'bv',
         x: 912,
         y: branchY,
-        label: `${meterSize}" BV-${idx * 2 + 3}`,
+        label: `${meterSizeLabel} BV-${idx * 2 + 3}`,
         sublabel: `${run.label} Outlet Valve`,
         nominalSize: meterSize,
-        sizeOption: `${meterSize}"`,
+        sizeOption: meterSizeLabel,
         ansiClass: '150#',
         withFlange: true,
         zone: 'regulated',
@@ -333,16 +400,22 @@ export function buildAutoLayoutGraph(calcResults, sourcePressure = 60, reqPressu
         x: 1025,
         y: branchY,
         label: `${(run.label || `RUN ${idx + 1}`).toUpperCase()} OUTLET`,
-        sublabel: `${meterSize}" ANSI 150#`,
+        sublabel: `${meterSizeLabel} ANSI 150#`,
         nominalSize: meterSize,
-        sizeOption: `${meterSize}"`,
+        sizeOption: meterSizeLabel,
         zone: 'regulated',
         runId,
         designStdFlow: run.stdFlowM3Hr,
       }
     );
 
-    const teePort = branchY < mainY ? 'top' : branchY > mainY ? 'bottom' : 'right';
+    // With tee rotated 90° when runCount >= 2: local 'bottom' faces world-left, 'left' faces world-top, 'right' faces world-bottom
+    const teePort =
+      runCount >= 2
+        ? branchY < mainY
+          ? 'left'
+          : 'right'
+        : 'right';
 
     edges.push(
       makeEdge({

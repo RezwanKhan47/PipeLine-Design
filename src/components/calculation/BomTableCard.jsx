@@ -1,6 +1,9 @@
 import React, { useMemo } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
-import { aggregateCanvasBom } from '../../engine/canvasBomAggregator';
+import {
+  aggregateCanvasBom,
+  resolveActiveSelectedBomKeySet,
+} from '../../engine/canvasBomAggregator';
 import { exportToExcel } from '../../simulator/exporters';
 
 export default function BomTableCard() {
@@ -13,10 +16,21 @@ export default function BomTableCard() {
   const calcResults = useCmsStore((s) => s.calcResults);
   const setActiveTab = useCmsStore((s) => s.setActiveTab);
   const sensingLineFactor = calcResults?.regulatorSizing?.sensingLineFactor || 10;
+  const bomExtraQtyByKey = useCmsStore((s) => s.bomExtraQtyByKey);
+  const customBomItems = useCmsStore((s) => s.customBomItems);
+  const pdfSelectedBomKeys = useCmsStore((s) => s.pdfSelectedBomKeys);
 
   const canvasBom = useMemo(
-    () => aggregateCanvasBom(simNodes, simEdges, sensingLineFactor),
-    [simNodes, simEdges, sensingLineFactor]
+    () =>
+      aggregateCanvasBom(
+        simNodes,
+        simEdges,
+        sensingLineFactor,
+        calcResults?.regulatorSizing?.sensingLineInches || null,
+        bomExtraQtyByKey,
+        customBomItems
+      ),
+    [simNodes, simEdges, sensingLineFactor, calcResults, bomExtraQtyByKey, customBomItems]
   );
   const bom = canvasBom.items;
 
@@ -46,7 +60,8 @@ export default function BomTableCard() {
               projectTitle,
               { sourcePressure, reqPressure, constants },
               calcResults,
-              bom
+              bom,
+              resolveActiveSelectedBomKeySet(bom, pdfSelectedBomKeys)
             )
           }
           className={`inline-flex items-center gap-xs px-md py-xs rounded-xs border font-label text-label-sm transition-colors ${
@@ -121,7 +136,14 @@ export default function BomTableCard() {
                         {row.itemNo}
                       </td>
                       <td className="px-md py-sm font-body text-body-md text-on-surface">
-                        {row.name}
+                        <span className="inline-flex items-center gap-xs">
+                          <span>{row.name}</span>
+                          {row.isCustom && (
+                            <span className="px-1.5 py-0.5 rounded-xs bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono text-[10px] leading-none font-semibold">
+                              Manual
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="px-md py-sm font-mono text-mono-sm text-on-surface-variant">
                         {row.spec}
@@ -130,9 +152,20 @@ export default function BomTableCard() {
                         {row.rating}
                       </td>
                       <td className="px-md py-sm font-mono text-mono-md text-on-surface text-right tabular-nums">
-                        <span className="bg-surface-container px-sm py-0.5 rounded-xs">
+                        <span
+                          className={`px-sm py-0.5 rounded-xs ${
+                            row.extraQty > 0
+                              ? 'bg-amber-50 border border-amber-300 text-amber-900 font-semibold'
+                              : 'bg-surface-container'
+                          }`}
+                        >
                           {row.qty} {row.unit}
                         </span>
+                        {row.extraQty > 0 && (
+                          <span className="block mt-0.5 font-mono text-[10px] text-amber-800">
+                            Base {row.canvasQty} + {row.extraQty} spare
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -143,6 +176,8 @@ export default function BomTableCard() {
               <span>Live from P&amp;ID Drawing</span>
               <span>
                 Unique Items: {canvasBom.uniqueCount} · Total Qty: {canvasBom.totalQty} Nos.
+                {canvasBom.totalExtraQty > 0 &&
+                  ` (Base ${canvasBom.totalCanvasQty} + ${canvasBom.totalExtraQty} extra)`}
               </span>
             </div>
           </div>

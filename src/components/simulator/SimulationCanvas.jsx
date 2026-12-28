@@ -4,6 +4,9 @@ import PidNodeSvg from './PidNodeSvg';
 import PidWireSvg from './PidWireSvg';
 import FloatingToolbar from './FloatingToolbar';
 import {
+  getNodePortsWorld,
+  snapNodeToPortGrid,
+  computeMagneticPortDragSnap,
   findNearestPort,
   findNearestPipeTap,
   resolveEdgePolyline,
@@ -13,6 +16,38 @@ import {
   shiftWireSegment,
   insertWireBend,
 } from '../../simulator/portUtils';
+
+const PIPE_MOUNTED_TYPES = new Set(['pg', 'rv', 'purging_point']);
+const PIPE_TAP_WIRE_TYPES = new Set(['pg', 'rv', 'purging_point', 'offtake_point']);
+const TEE_ONLY_SET = new Set(['tee']);
+
+function clampTapT(t) {
+  return Number(Math.min(0.94, Math.max(0.06, Number(t) || 0.5)).toFixed(4));
+}
+
+function getPipeMountOffset(nodeType) {
+  if (nodeType === 'pg') return 46;
+  if (nodeType === 'rv') return 30;
+  if (nodeType === 'purging_point') return 44;
+  if (nodeType === 'offtake_point') return 44;
+  return 44;
+}
+
+function computePipeMountPosition(nodeType, tap, cursorPt) {
+  const offset = getPipeMountOffset(nodeType);
+  if (tap.isHoriz) {
+    const sign = nodeType === 'offtake_point' ? 1 : -1;
+    return {
+      x: Math.round(tap.x),
+      y: Math.round(tap.y + sign * offset),
+    };
+  }
+  const side = cursorPt && cursorPt.x < tap.x - 4 ? -1 : 1;
+  return {
+    x: Math.round(tap.x + side * (offset + 6)),
+    y: Math.round(tap.y - (nodeType === 'offtake_point' ? -12 : 12)),
+  };
+}
 
 function computeNodesBounds(nodes) {
   if (!nodes || nodes.length === 0) {
@@ -64,6 +99,7 @@ export default function SimulationCanvas({ physics }) {
   const sim = useCmsStore((s) => s.sim);
   const syncPromptOpen = useCmsStore((s) => s.syncPromptOpen);
   const sensingDrawMode = useCmsStore((s) => s.sensingDrawMode);
+  const draggingPaletteType = useCmsStore((s) => s.draggingPaletteType);
   const sensingLineFactor = useCmsStore(
     (s) => s.calcResults?.regulatorSizing?.sensingLineFactor || 10
   );
@@ -71,6 +107,7 @@ export default function SimulationCanvas({ physics }) {
   const highlightedEdgeIds = useCmsStore((s) => s.highlightedEdgeIds);
 
   const setSensingDrawMode = useCmsStore((s) => s.setSensingDrawMode);
+  const setDraggingPaletteType = useCmsStore((s) => s.setDraggingPaletteType);
   const closeSyncPrompt = useCmsStore((s) => s.closeSyncPrompt);
   const applySyncUpdateValuesOnly = useCmsStore((s) => s.applySyncUpdateValuesOnly);
   const rebuildAutoLayout = useCmsStore((s) => s.rebuildAutoLayout);
@@ -80,6 +117,7 @@ export default function SimulationCanvas({ physics }) {
   const selectEdge = useCmsStore((s) => s.selectEdge);
   const toggleValve = useCmsStore((s) => s.toggleValve);
   const moveNodes = useCmsStore((s) => s.moveNodes);
+  const attachNodeToPipe = useCmsStore((s) => s.attachNodeToPipe);
   const rotateNode = useCmsStore((s) => s.rotateNode);
   const setNodeRotation = useCmsStore((s) => s.setNodeRotation);
   const rotateSelectedNodes = useCmsStore((s) => s.rotateSelectedNodes);
@@ -150,14 +188,17 @@ export default function SimulationCanvas({ physics }) {
   // 'drag-nodes' | 'rotate-node' | 'pan' | 'marquee' | 'wire-drag' | 'segment-drag' | 'tap-drag' | 'label-drag' | null
   const [marqueeRect, setMarqueeRect] = useState(null);
   const [wirePreview, setWirePreview] = useState(null);
-  const [alignGuides, setAlignGuides] = useState({ x: null, y: null });
+  const [alignGuides, setAlignGuides] = useState({ horizontal: null, vertical: null });
 
   // Multi-point 10D Sensing Line Draw State
   const [sensingHoverTap, setSensingHoverTap] = useState(null); // { edgeId, t, x, y }
   const [sensingDraft, setSensingDraft] = useState(null); // { sourceTap, waypoints: [{x,y}], cursorPt, snappedPort }
+  // Magnetic Pipe-Mount Preview (for dragging PG, Relief Valve, Purging Point onto pipelines)
+  const [pipeMountPreview, setPipeMountPreview] = useState(null);
 
   const dragOrigin = useRef({
     pointerId: null,
+    svgRect: null,
     clientX: 0,
     clientY: 0,
     worldX: 0,
@@ -166,12 +207,16 @@ export default function SimulationCanvas({ physics }) {
     panY: 0,
     initialNodePositions: {},
     initialEdgeWaypoints: {},
+    dragTapEdgeId: null,
+    dragTapHostEdgeId: null,
+    dragNodeHasEdge: false,
     rotateNodeId: null,
     rotateCenterX: 0,
     rotateCenterY: 0,
     startPointerAngle: 0,
     startNodeRotation: 0,
     wireSrcPort: null,
+    wireSrcNodeType: null,
     segmentEdgeId: null,
     segmentIndex: 0,
     segmentPoints: [],
@@ -217,6 +262,7 @@ export default function SimulationCanvas({ physics }) {
         setSensingDraft(null);
         setSensingHoverTap(null);
         setWirePreview(null);
+        setPipeMountPreview(null);
         setInteraction(null);
         selectNodes([]);
         selectEdge(null);
@@ -434,10 +480,12 @@ export default function SimulationCanvas({ physics }) {
     setSimField({ zoom: 1, pan: { x: 0, y: 0 } });
   };
 
-  const clientToWorld = (clientX, clientY) => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const rect = svg.getBoundingClientRect();
+  const clientToWorld = (clientX, clientY, useCachedRect = false) => {
+    const rect =
+      useCachedRect && dragOrigin.current.svgRect
+        ? dragOrigin.current.svgRect
+        : svgRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
     return {
@@ -447,6 +495,7 @@ export default function SimulationCanvas({ physics }) {
   };
 
   const capturePointer = (pointerId) => {
+    dragOrigin.current.svgRect = svgRef.current?.getBoundingClientRect() || null;
     try {
       svgRef.current?.setPointerCapture?.(pointerId);
     } catch {
@@ -535,13 +584,17 @@ export default function SimulationCanvas({ physics }) {
       dy: port.dy,
     };
 
-    // Dragging directly from an amber sensing port creates a sensing line!
+    // Dragging directly from an amber sensing port creates a sensing line;
+    // dragging from a PG, Relief Valve, or Purging Point port mounts directly onto a pipeline!
+    const isSensingStart = worldPort.kind === 'sensing' || sensingDrawMode;
+    const isPipeTapMount = !isSensingStart && PIPE_TAP_WIRE_TYPES.has(node.type);
     dragOrigin.current = {
       ...dragOrigin.current,
       pointerId: e.pointerId,
       clientX: e.clientX,
       clientY: e.clientY,
       wireSrcPort: worldPort,
+      wireSrcNodeType: node.type,
       moved: false,
     };
     setWirePreview({
@@ -549,7 +602,8 @@ export default function SimulationCanvas({ physics }) {
       cursorPt: { x: worldPort.x, y: worldPort.y },
       snappedPort: null,
       snappedTap: null,
-      isSensing: worldPort.kind === 'sensing' || sensingDrawMode,
+      isSensing: isSensingStart,
+      isPipeTapMount,
     });
     setInteraction('wire-drag');
     capturePointer(e.pointerId);
@@ -749,6 +803,28 @@ export default function SimulationCanvas({ physics }) {
       });
     }
 
+    const existingTapEdge =
+      activeIds.length === 1 && PIPE_TAP_WIRE_TYPES.has(node.type)
+        ? sim.edges.find(
+            (ed) =>
+              ed.sourceTap?.edgeId &&
+              (ed.targetNodeId || ed.to) === node.id &&
+              ed.wireType !== 'sensing' &&
+              ed.kind !== 'sensing'
+          ) || null
+        : null;
+
+    const dragNodeHasEdge =
+      activeIds.length === 1 && PIPE_TAP_WIRE_TYPES.has(node.type)
+        ? sim.edges.some(
+            (ed) =>
+              ed.wireType !== 'sensing' &&
+              ed.kind !== 'sensing' &&
+              ((ed.targetNodeId || ed.to) === node.id ||
+                (ed.sourceNodeId || ed.from) === node.id)
+          )
+        : false;
+
     dragOrigin.current = {
       ...dragOrigin.current,
       pointerId: e.pointerId,
@@ -758,6 +834,9 @@ export default function SimulationCanvas({ physics }) {
       worldY: pt.y,
       initialNodePositions: initialPositions,
       initialEdgeWaypoints: initialWaypoints,
+      dragTapEdgeId: existingTapEdge?.id || null,
+      dragTapHostEdgeId: existingTapEdge?.sourceTap?.edgeId || null,
+      dragNodeHasEdge,
       historyPushed: false,
       moved: false,
     };
@@ -866,7 +945,7 @@ export default function SimulationCanvas({ physics }) {
   };
 
   const handlePointerMove = (e) => {
-    const pt = clientToWorld(e.clientX, e.clientY);
+    const pt = clientToWorld(e.clientX, e.clientY, Boolean(interaction));
 
     // Hover feedback in 10D Sensing Draw Mode
     if (sensingDrawMode && !interaction) {
@@ -899,44 +978,28 @@ export default function SimulationCanvas({ physics }) {
         dragOrigin.current.historyPushed = true;
       }
 
-      let dx = pt.x - dragOrigin.current.worldX;
-      let dy = pt.y - dragOrigin.current.worldY;
-
+      const rawDx = pt.x - dragOrigin.current.worldX;
+      const rawDy = pt.y - dragOrigin.current.worldY;
       const entries = Object.entries(dragOrigin.current.initialNodePositions);
-      const draggedIds = new Set(entries.map(([id]) => id));
-      let guideX = null;
-      let guideY = null;
 
-      if (entries.length === 1) {
-        const [, start] = entries[0];
-        let targetX = start.x + dx;
-        let targetY = start.y + dy;
-
-        if (sim.gridSnap) {
-          targetX = Math.round(targetX / 20) * 20;
-          targetY = Math.round(targetY / 20) * 20;
+      const snapped = computeMagneticPortDragSnap(
+        dragOrigin.current.initialNodePositions,
+        rawDx,
+        rawDy,
+        sim.nodes,
+        sim.edges,
+        {
+          gridSnap: sim.gridSnap,
+          gridStep: 20,
+          shiftAxisLock: e.shiftKey,
+          snapThreshold: 8,
         }
+      );
 
-        for (const other of sim.nodes) {
-          if (draggedIds.has(other.id)) continue;
-          if (guideX === null && Math.abs(targetX - other.x) <= 8) {
-            targetX = other.x;
-            guideX = other.x;
-          }
-          if (guideY === null && Math.abs(targetY - other.y) <= 8) {
-            targetY = other.y;
-            guideY = other.y;
-          }
-        }
+      const dx = snapped.dx;
+      const dy = snapped.dy;
 
-        dx = targetX - start.x;
-        dy = targetY - start.y;
-      } else if (sim.gridSnap) {
-        dx = Math.round(dx / 20) * 20;
-        dy = Math.round(dy / 20) * 20;
-      }
-
-      setAlignGuides({ x: guideX, y: guideY });
+      setAlignGuides(snapped.guides);
 
       const nextPositions = {};
       entries.forEach(([id, start]) => {
@@ -953,22 +1016,126 @@ export default function SimulationCanvas({ physics }) {
           }));
         });
       }
-      moveNodes(nextPositions, nextWaypoints);
+
+      // Live pipe-tap sliding & magnetic pipe-mount preview for PG, Relief Valve, Purging Point
+      let nextEdgePatches = null;
+      let nextNodePatches = null;
+      if (entries.length === 1) {
+        const [singleId] = entries[0];
+        const draggedNode = nodeMap.get(singleId);
+        if (draggedNode && PIPE_TAP_WIRE_TYPES.has(draggedNode.type)) {
+          const tentativePos = nextPositions[singleId];
+          const tentativeNode = { ...draggedNode, x: tentativePos.x, y: tentativePos.y };
+          const ports = getNodePortsWorld(tentativeNode);
+          const mountPort = ports[0] || tentativePos;
+
+          if (dragOrigin.current.dragTapEdgeId) {
+            // Already mounted on a pipe: slide smoothly along the pipe or re-anchor onto another nearby pipe!
+            const nearTap = findNearestPipeTap(mountPort, sim.edges, nodeMap, edgeMap, 46, {
+              processOnly: true,
+              excludeEdgeId: dragOrigin.current.dragTapEdgeId,
+            });
+            if (nearTap) {
+              const hostEdge = edgeMap.get(nearTap.edgeId);
+              const clampedT = clampTapT(nearTap.t);
+              nextEdgePatches = {
+                [dragOrigin.current.dragTapEdgeId]: {
+                  sourceTap: { edgeId: nearTap.edgeId, t: clampedT },
+                  from: nearTap.edgeId,
+                  zone: hostEdge?.zone || draggedNode.zone || 'regulated',
+                },
+              };
+              if (hostEdge?.zone && hostEdge.zone !== draggedNode.zone) {
+                nextNodePatches = { [singleId]: { zone: hostEdge.zone } };
+              }
+              setPipeMountPreview({
+                tap: nearTap,
+                mountPos: tentativePos,
+                nodeType: draggedNode.type,
+                nodeId: singleId,
+                isReanchor: true,
+              });
+            } else {
+              // Stretched further from host pipe: keep tap sliding straight underneath along current host pipe
+              const currTapEdge = edgeMap.get(dragOrigin.current.dragTapEdgeId);
+              const currHostId =
+                currTapEdge?.sourceTap?.edgeId || dragOrigin.current.dragTapHostEdgeId;
+              const currHostEdge = currHostId ? edgeMap.get(currHostId) : null;
+              if (currHostEdge) {
+                const hostRes = resolveEdgePolyline(currHostEdge, nodeMap, edgeMap);
+                const proj =
+                  hostRes?.points?.length >= 2
+                    ? projectPointOntoPolyline(mountPort, hostRes.points)
+                    : null;
+                if (proj) {
+                  nextEdgePatches = {
+                    [dragOrigin.current.dragTapEdgeId]: {
+                      sourceTap: { edgeId: currHostEdge.id, t: clampTapT(proj.t) },
+                      from: currHostEdge.id,
+                    },
+                  };
+                }
+              }
+              setPipeMountPreview(null);
+            }
+          } else if (!dragOrigin.current.dragNodeHasEdge) {
+            // Unconnected PG / RV / Purging Point: snap onto nearby pipeline on drop!
+            const nearTap =
+              findNearestPipeTap(mountPort, sim.edges, nodeMap, edgeMap, 46, {
+                processOnly: true,
+              }) ||
+              findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 46, {
+                processOnly: true,
+              });
+            if (nearTap) {
+              const mountPos = computePipeMountPosition(draggedNode.type, nearTap, pt);
+              setPipeMountPreview({
+                tap: nearTap,
+                mountPos,
+                nodeType: draggedNode.type,
+                nodeId: singleId,
+                isReanchor: false,
+              });
+            } else {
+              setPipeMountPreview(null);
+            }
+          }
+        }
+      }
+
+      moveNodes(nextPositions, nextWaypoints, nextEdgePatches, nextNodePatches);
     } else if (interaction === 'wire-drag') {
       const srcPort = dragOrigin.current.wireSrcPort;
+      const srcNodeType = dragOrigin.current.wireSrcNodeType;
       const isSensingDrag = srcPort?.kind === 'sensing' || sensingDrawMode;
-      const snappedPort = findNearestPort(
-        pt,
-        sim.nodes,
-        srcPort?.nodeId,
-        24,
-        isSensingDrag ? null : 'pipe'
-      );
-      // If dragging FROM an SSV/Reg sensing port, allow snapping onto ANY pipe as a tap!
-      const snappedTap =
-        isSensingDrag && !snappedPort
+      const isPipeTapMount = !isSensingDrag && PIPE_TAP_WIRE_TYPES.has(srcNodeType);
+
+      let snappedPort = null;
+      let snappedTap = null;
+
+      if (isSensingDrag) {
+        snappedPort = findNearestPort(pt, sim.nodes, srcPort?.nodeId, 24, null);
+        // If dragging FROM an SSV/Reg sensing port, allow snapping onto ANY pipe as a tap!
+        snappedTap = !snappedPort
           ? findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 20)
           : null;
+      } else if (isPipeTapMount) {
+        // PG, Relief Valve, and Purging Point mount directly onto pipelines (not onto other valves/components!)
+        snappedTap = findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 26, {
+          processOnly: true,
+        });
+        if (!snappedTap) {
+          snappedPort = findNearestPort(pt, sim.nodes, srcPort?.nodeId, 20, 'pipe', {
+            includeTypes: TEE_ONLY_SET,
+          });
+        }
+      } else {
+        // Regular pipe wiring: do not snap onto pipe-mounted PG / Relief Valve / Purging Point ports
+        const excludeTypes = srcNodeType === 'tee' ? null : PIPE_MOUNTED_TYPES;
+        snappedPort = findNearestPort(pt, sim.nodes, srcPort?.nodeId, 24, 'pipe', {
+          excludeTypes,
+        });
+      }
 
       setWirePreview({
         srcPort,
@@ -976,6 +1143,7 @@ export default function SimulationCanvas({ physics }) {
         snappedPort,
         snappedTap,
         isSensing: isSensingDrag,
+        isPipeTapMount,
       });
     } else if (interaction === 'segment-drag') {
       if (!dragOrigin.current.moved) return;
@@ -1071,18 +1239,37 @@ export default function SimulationCanvas({ physics }) {
       rotateNode(dragOrigin.current.rotateNodeId, 90);
     }
 
+    if (
+      interaction === 'drag-nodes' &&
+      pipeMountPreview &&
+      !pipeMountPreview.isReanchor &&
+      pipeMountPreview.nodeId &&
+      pipeMountPreview.tap?.edgeId
+    ) {
+      attachNodeToPipe(
+        pipeMountPreview.nodeId,
+        pipeMountPreview.tap.edgeId,
+        clampTapT(pipeMountPreview.tap.t),
+        pipeMountPreview.mountPos,
+        false
+      );
+    }
+
     if (interaction === 'wire-drag' && wirePreview?.srcPort) {
-      if (wirePreview.snappedTap && wirePreview.isSensing) {
-        // User dragged FROM an SSV/Reg sensing port directly onto a pipe!
+      if (
+        wirePreview.snappedTap &&
+        (wirePreview.isSensing || wirePreview.isPipeTapMount)
+      ) {
+        // User dragged FROM an SSV/Reg sensing port OR PG/RV/Purging Point port directly onto a pipeline!
         addWire({
           sourceTap: {
             edgeId: wirePreview.snappedTap.edgeId,
-            t: wirePreview.snappedTap.t,
+            t: clampTapT(wirePreview.snappedTap.t),
           },
           targetNodeId: wirePreview.srcPort.nodeId,
           targetPort: wirePreview.srcPort.id,
-          wireType: 'sensing',
-          showLabel: true,
+          wireType: wirePreview.isSensing ? 'sensing' : 'pipe',
+          showLabel: Boolean(wirePreview.isSensing),
         });
       } else if (wirePreview.snappedPort) {
         const isSensing =
@@ -1100,10 +1287,12 @@ export default function SimulationCanvas({ physics }) {
 
     releasePointer(dragOrigin.current.pointerId);
     dragOrigin.current.pointerId = null;
+    dragOrigin.current.svgRect = null;
     setInteraction(null);
     setMarqueeRect(null);
     setWirePreview(null);
-    setAlignGuides({ x: null, y: null });
+    setPipeMountPreview(null);
+    setAlignGuides({ horizontal: null, vertical: null });
   };
 
   const handleNodeClick = (e, node) => {
@@ -1111,13 +1300,29 @@ export default function SimulationCanvas({ physics }) {
     if (sensingDrawMode || dragOrigin.current.moved) return;
     if (!e.shiftKey && !e.ctrlKey && !e.metaKey) {
       selectNode(node.id, false);
+      // In live Simulation Mode, clicking any manual valve immediately toggles OPEN <-> CLOSED
+      // (Check Valve is strictly automatic and never manually toggled)
+      if (
+        simMode === 'running' &&
+        (node.type === 'bv' ||
+          node.type === 'globe_valve' ||
+          node.type === 'butterfly_valve' ||
+          node.type === 'purging_point' ||
+          node.type === 'offtake_point')
+      ) {
+        toggleValve(node.id);
+      }
     }
   };
 
   const handleNodeDoubleClick = (e, node) => {
     e.stopPropagation();
+    // In Build Mode, double-clicking toggles manual valves (Simulation Mode handles single-click)
+    if (simMode === 'running') return;
     if (
       node.type === 'bv' ||
+      node.type === 'globe_valve' ||
+      node.type === 'butterfly_valve' ||
       node.type === 'purging_point' ||
       node.type === 'offtake_point'
     ) {
@@ -1125,16 +1330,65 @@ export default function SimulationCanvas({ physics }) {
     }
   };
 
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+
+    if (draggingPaletteType && PIPE_TAP_WIRE_TYPES.has(draggingPaletteType)) {
+      const pt = clientToWorld(e.clientX, e.clientY);
+      const tap = findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 54, {
+        processOnly: true,
+      });
+      if (tap) {
+        const mountPos = computePipeMountPosition(draggingPaletteType, tap, pt);
+        setPipeMountPreview({ tap, mountPos, nodeType: draggingPaletteType });
+      } else {
+        setPipeMountPreview(null);
+      }
+    } else if (pipeMountPreview) {
+      setPipeMountPreview(null);
+    }
+  };
+
+  const handleDragLeave = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) {
+      setPipeMountPreview(null);
+    }
+  };
+
   const handleDrop = (e) => {
     e.preventDefault();
+    setPipeMountPreview(null);
+    setDraggingPaletteType(null);
     const raw = e.dataTransfer.getData('application/cms-node');
     if (!raw) return;
     try {
       const item = JSON.parse(raw);
       const pt = clientToWorld(e.clientX, e.clientY);
-      const x = sim.gridSnap ? Math.round(pt.x / 20) * 20 : pt.x;
-      const y = sim.gridSnap ? Math.round(pt.y / 20) * 20 : pt.y;
-      addNodeFromPalette(item, x, y);
+      // PG, Relief Valve, Purging Point (and Offtake) mount directly on top of a pipeline when dropped near one!
+      if (PIPE_TAP_WIRE_TYPES.has(item.type)) {
+        const tap = findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 54, {
+          processOnly: true,
+        });
+        if (tap) {
+          const mountPos = computePipeMountPosition(item.type, tap, pt);
+          addNodeFromPalette(item, mountPos.x, mountPos.y, {
+            edgeId: tap.edgeId,
+            t: clampTapT(tap.t),
+          });
+          return;
+        }
+      }
+      const dropPos = sim.gridSnap
+        ? snapNodeToPortGrid(
+            { type: item.type, nominalSize: item.nominalSize, rotation: 0 },
+            pt.x,
+            pt.y,
+            20
+          )
+        : { x: Math.round(pt.x), y: Math.round(pt.y) };
+      addNodeFromPalette(item, dropPos.x, dropPos.y);
     } catch {
       // ignore
     }
@@ -1197,11 +1451,8 @@ export default function SimulationCanvas({ physics }) {
     <main
       ref={containerRef}
       className="flex-1 min-w-0 h-full dot-grid-canvas relative overflow-hidden overscroll-none touch-none select-none flex flex-col justify-between"
-      onDragOver={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'copy';
-      }}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       {/* Full-bleed Interactive P&ID SVG Canvas with Pointer Capture & Non-Passive Wheel Zoom */}
@@ -1237,30 +1488,56 @@ export default function SimulationCanvas({ physics }) {
             2
           )}) scale(${fitTransform.scale.toFixed(4)})`}
         >
-          {/* Alignment Guide Lines */}
-          {alignGuides.x !== null && (
-            <line
-              x1={alignGuides.x}
-              y1={-2000}
-              x2={alignGuides.x}
-              y2={3000}
-              stroke="#06B6D4"
-              strokeWidth="1.25"
-              strokeDasharray="4 4"
-              pointerEvents="none"
-            />
+          {/* Miro/Figma-Style Magnetic Port Alignment Guides */}
+          {alignGuides.vertical && (
+            <g pointerEvents="none" data-align-guide="vertical">
+              <line
+                x1={alignGuides.vertical.x}
+                y1={alignGuides.vertical.y1}
+                x2={alignGuides.vertical.x}
+                y2={alignGuides.vertical.y2}
+                stroke="#0284C7"
+                strokeWidth="1"
+                strokeDasharray="4 3"
+              />
+              <circle
+                cx={alignGuides.vertical.x}
+                cy={alignGuides.vertical.p1y}
+                r="2.5"
+                fill="#0284C7"
+              />
+              <circle
+                cx={alignGuides.vertical.x}
+                cy={alignGuides.vertical.p2y}
+                r="2.5"
+                fill="#0284C7"
+              />
+            </g>
           )}
-          {alignGuides.y !== null && (
-            <line
-              x1={-2000}
-              y1={alignGuides.y}
-              x2={4000}
-              y2={alignGuides.y}
-              stroke="#06B6D4"
-              strokeWidth="1.25"
-              strokeDasharray="4 4"
-              pointerEvents="none"
-            />
+          {alignGuides.horizontal && (
+            <g pointerEvents="none" data-align-guide="horizontal">
+              <line
+                x1={alignGuides.horizontal.x1}
+                y1={alignGuides.horizontal.y}
+                x2={alignGuides.horizontal.x2}
+                y2={alignGuides.horizontal.y}
+                stroke="#0284C7"
+                strokeWidth="1"
+                strokeDasharray="4 3"
+              />
+              <circle
+                cx={alignGuides.horizontal.p1x}
+                cy={alignGuides.horizontal.y}
+                r="2.5"
+                fill="#0284C7"
+              />
+              <circle
+                cx={alignGuides.horizontal.p2x}
+                cy={alignGuides.horizontal.y}
+                r="2.5"
+                fill="#0284C7"
+              />
+            </g>
           )}
 
           {/* Individual Miro-Style Pipes & Flexible 10D Sensing Lines */}
@@ -1287,24 +1564,96 @@ export default function SimulationCanvas({ physics }) {
             />
           ))}
 
-          {/* Magnetic Amber Tap Snap Indicator while hovering pipes in Sensing Draw Mode */}
-          {(sensingHoverTap || wirePreview?.snappedTap) && (
-            <g
-              transform={`translate(${(sensingHoverTap || wirePreview.snappedTap).x.toFixed(
-                1
-              )}, ${(sensingHoverTap || wirePreview.snappedTap).y.toFixed(1)})`}
-              pointerEvents="none"
-            >
-              <circle
-                cx="0"
-                cy="0"
-                r="11"
-                fill="none"
-                stroke="#D97706"
-                strokeWidth="2.5"
-                className="port-snap-pulse"
-              />
-              <circle cx="0" cy="0" r="5" fill="#D97706" stroke="#FFFFFF" strokeWidth="1.8" />
+          {/* Magnetic Tap Snap Indicator while hovering pipes in Sensing Draw Mode or Wire-to-Pipe Tap */}
+          {(sensingHoverTap || wirePreview?.snappedTap) && (() => {
+            const activeTap = sensingHoverTap || wirePreview.snappedTap;
+            const snapColor = wirePreview?.isPipeTapMount ? '#059669' : '#D97706';
+            return (
+              <g
+                transform={`translate(${activeTap.x.toFixed(1)}, ${activeTap.y.toFixed(1)})`}
+                pointerEvents="none"
+              >
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="11"
+                  fill="none"
+                  stroke={snapColor}
+                  strokeWidth="2.5"
+                  className="port-snap-pulse"
+                />
+                <circle cx="0" cy="0" r="5" fill={snapColor} stroke="#FFFFFF" strokeWidth="1.8" />
+              </g>
+            );
+          })()}
+
+          {/* Magnetic Pipe-Mount Preview when dragging PG, Relief Valve, or Purging Point onto a pipeline */}
+          {pipeMountPreview?.tap && (
+            <g pointerEvents="none">
+              {!pipeMountPreview.isReanchor && pipeMountPreview.mountPos && (
+                <>
+                  <line
+                    x1={pipeMountPreview.tap.x.toFixed(1)}
+                    y1={pipeMountPreview.tap.y.toFixed(1)}
+                    x2={pipeMountPreview.mountPos.x.toFixed(1)}
+                    y2={pipeMountPreview.mountPos.y.toFixed(1)}
+                    stroke="#059669"
+                    strokeWidth="2.2"
+                    strokeDasharray="4 3"
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={pipeMountPreview.mountPos.x.toFixed(1)}
+                    cy={pipeMountPreview.mountPos.y.toFixed(1)}
+                    r="16"
+                    fill="rgba(5, 150, 105, 0.12)"
+                    stroke="#059669"
+                    strokeWidth="1.8"
+                    strokeDasharray="4 3"
+                  />
+                  <g
+                    transform={`translate(${pipeMountPreview.mountPos.x.toFixed(1)}, ${(
+                      pipeMountPreview.mountPos.y - 28
+                    ).toFixed(1)})`}
+                  >
+                    <rect
+                      x="-44"
+                      y="-10"
+                      width="88"
+                      height="18"
+                      rx="9"
+                      fill="#059669"
+                    />
+                    <text
+                      x="0"
+                      y="2.5"
+                      textAnchor="middle"
+                      fontFamily="Inter, sans-serif"
+                      fontSize="9.5"
+                      fontWeight="600"
+                      fill="#FFFFFF"
+                    >
+                      Mount on Pipe
+                    </text>
+                  </g>
+                </>
+              )}
+              <g
+                transform={`translate(${pipeMountPreview.tap.x.toFixed(1)}, ${pipeMountPreview.tap.y.toFixed(
+                  1
+                )})`}
+              >
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="11"
+                  fill="none"
+                  stroke="#059669"
+                  strokeWidth="2.4"
+                  className="port-snap-pulse"
+                />
+                <circle cx="0" cy="0" r="5" fill="#059669" stroke="#FFFFFF" strokeWidth="1.8" />
+              </g>
             </g>
           )}
 
@@ -1356,7 +1705,10 @@ export default function SimulationCanvas({ physics }) {
               }
               strokeWidth={wirePreview?.isSensing ? '2.2' : '3'}
               strokeDasharray={
-                wirePreview?.snappedPort && !wirePreview?.isSensing ? undefined : '6 4'
+                (wirePreview?.snappedPort || wirePreview?.snappedTap) &&
+                !wirePreview?.isSensing
+                  ? undefined
+                  : '6 4'
               }
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -1384,6 +1736,7 @@ export default function SimulationCanvas({ physics }) {
                 bomHighlighted={bomHighlightNodeSet.has(node.id)}
                 snappedPortKey={snappedPortKey}
                 validationTone={validationTone}
+                simMode={simMode}
                 playing={simMode === 'running' && sim.playing}
                 isDark={isDark}
                 onPointerDown={handleNodePointerDown}

@@ -4,15 +4,18 @@
  */
 
 export const PORT_SPECS = {
+  // 4 cardinal connecting ports on both Inlet Source (drs) and Outlet Source (outlet)
   drs: [
-    { id: 'right', x: 46, y: 0, dx: 1, dy: 0, kind: 'pipe' },
     { id: 'top', x: 0, y: -32, dx: 0, dy: -1, kind: 'pipe' },
+    { id: 'right', x: 46, y: 0, dx: 1, dy: 0, kind: 'pipe' },
     { id: 'bottom', x: 0, y: 32, dx: 0, dy: 1, kind: 'pipe' },
+    { id: 'left', x: -46, y: 0, dx: -1, dy: 0, kind: 'pipe' },
   ],
   outlet: [
-    { id: 'left', x: -57, y: 0, dx: -1, dy: 0, kind: 'pipe' },
     { id: 'top', x: 0, y: -24, dx: 0, dy: -1, kind: 'pipe' },
+    { id: 'right', x: 57, y: 0, dx: 1, dy: 0, kind: 'pipe' },
     { id: 'bottom', x: 0, y: 24, dx: 0, dy: 1, kind: 'pipe' },
+    { id: 'left', x: -57, y: 0, dx: -1, dy: 0, kind: 'pipe' },
   ],
   ij: [
     { id: 'left', x: -16, y: 0, dx: -1, dy: 0, kind: 'pipe' },
@@ -27,6 +30,18 @@ export const PORT_SPECS = {
     { id: 'right', x: 20, y: 0, dx: 1, dy: 0, kind: 'pipe' },
     { id: 'top', x: 0, y: -18, dx: 0, dy: -1, kind: 'pipe' },
     { id: 'bottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'pipe' },
+  ],
+  check_valve: [
+    { id: 'left', x: -22, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 22, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+  ],
+  globe_valve: [
+    { id: 'left', x: -20, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 20, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+  ],
+  butterfly_valve: [
+    { id: 'left', x: -20, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 20, y: 0, dx: 1, dy: 0, kind: 'pipe' },
   ],
   fs: [
     { id: 'left', x: -22, y: 0, dx: -1, dy: 0, kind: 'pipe' },
@@ -67,16 +82,44 @@ export const PORT_SPECS = {
     { id: 'sensingTop', x: 0, y: -42, dx: 0, dy: -1, kind: 'sensing' },
     { id: 'sensingBottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'sensing' },
   ],
+  // 90° Elbow — strictly 2 ports at 0° rotation (left & bottom); rotates cleanly to all 4 orientations
+  elbow: [
+    { id: 'left', x: -16, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'bottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'pipe' },
+  ],
+  // Equal Tee — strictly 3 ports at 0° rotation (left, right, bottom); rotates cleanly to all 4 T-orientations
   tee: [
     { id: 'left', x: -16, y: 0, dx: -1, dy: 0, kind: 'pipe' },
     { id: 'right', x: 16, y: 0, dx: 1, dy: 0, kind: 'pipe' },
-    { id: 'top', x: 0, y: -16, dx: 0, dy: -1, kind: 'pipe' },
+    { id: 'bottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'pipe' },
+  ],
+  // Backward-compatible legacy pipe / fitting aliases
+  pipe: [
+    { id: 'left', x: -16, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 16, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+  ],
+  pipe_fitting: [
+    { id: 'left', x: -16, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 16, y: 0, dx: 1, dy: 0, kind: 'pipe' },
     { id: 'bottom', x: 0, y: 16, dx: 0, dy: 1, kind: 'pipe' },
   ],
   tm: [
     { id: 'left', x: -26, y: 0, dx: -1, dy: 0, kind: 'pipe' },
     { id: 'right', x: 26, y: 0, dx: 1, dy: 0, kind: 'pipe' },
     { id: 'bottom', x: 0, y: 26, dx: 0, dy: 1, kind: 'pipe' },
+  ],
+  meter: [
+    { id: 'left', x: -26, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 26, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+    { id: 'bottom', x: 0, y: 26, dx: 0, dy: 1, kind: 'pipe' },
+  ],
+  diaphragm_meter: [
+    { id: 'left', x: -24, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 24, y: 0, dx: 1, dy: 0, kind: 'pipe' },
+  ],
+  rotary_meter: [
+    { id: 'left', x: -24, y: 0, dx: -1, dy: 0, kind: 'pipe' },
+    { id: 'right', x: 24, y: 0, dx: 1, dy: 0, kind: 'pipe' },
   ],
   purging_point: [{ id: 'bottom', x: 0, y: 26, dx: 0, dy: 1, kind: 'pipe' }],
   offtake_point: [{ id: 'top', x: 0, y: -26, dx: 0, dy: -1, kind: 'pipe' }],
@@ -130,6 +173,324 @@ export function getNodePortsWorld(node) {
 }
 
 /**
+ * Returns the primary pipe centerline / port anchor offset `(anchorDx, anchorDy)`
+ * in rotated local coordinates relative to `(node.x, node.y)`.
+ * Snapping `(node.x + anchorDx, node.y + anchorDy)` ensures every component's
+ * pipe ports align dead-level regardless of SVG bounding-box size.
+ */
+export function getNodePortAnchorOffset(node) {
+  if (!node) return { anchorDx: 0, anchorDy: 0 };
+  const localPorts = getNodePortsWorld({ ...node, x: 0, y: 0 }).filter(
+    (p) => p.kind !== 'sensing'
+  );
+  if (localPorts.length === 0) return { anchorDx: 0, anchorDy: 0 };
+  if (localPorts.length === 1) {
+    return { anchorDx: localPorts[0].x, anchorDy: localPorts[0].y };
+  }
+  const left = localPorts.find((p) => p.id === 'left');
+  const right = localPorts.find((p) => p.id === 'right');
+  if (left && right) {
+    return {
+      anchorDx: (left.x + right.x) / 2,
+      anchorDy: (left.y + right.y) / 2,
+    };
+  }
+  if (node.type === 'elbow' || node.type === 'tee') {
+    return { anchorDx: 0, anchorDy: 0 };
+  }
+  const avgX = localPorts.reduce((acc, p) => acc + p.x, 0) / localPorts.length;
+  const avgY = localPorts.reduce((acc, p) => acc + p.y, 0) / localPorts.length;
+  return { anchorDx: avgX, anchorDy: avgY };
+}
+
+/**
+ * Snaps a node's coordinates so its primary port centerline lands cleanly on the grid.
+ */
+export function snapNodeToPortGrid(node, rawX, rawY, gridStep = 20) {
+  const { anchorDx, anchorDy } = getNodePortAnchorOffset(node);
+  const snappedCenterX = Math.round((rawX + anchorDx) / gridStep) * gridStep;
+  const snappedCenterY = Math.round((rawY + anchorDy) / gridStep) * gridStep;
+  return {
+    x: Math.round(snappedCenterX - anchorDx),
+    y: Math.round(snappedCenterY - anchorDy),
+  };
+}
+
+function isBetterAlignCandidate(cand, currentBest) {
+  if (!currentBest) return true;
+  if (cand.tier !== currentBest.tier) return cand.tier < currentBest.tier;
+  if (Math.abs(cand.absDist - currentBest.absDist) > 0.01) {
+    return cand.absDist < currentBest.absDist;
+  }
+  return cand.crossDist < currentBest.crossDist;
+}
+
+/**
+ * Computes Miro/Figma-style magnetic port-to-port alignment, Shift straight-axis lock,
+ * and port-centerline grid fallback for single or multi-selected node drags.
+ */
+export function computeMagneticPortDragSnap(
+  initialPositions,
+  rawDx,
+  rawDy,
+  allNodes,
+  edges,
+  {
+    gridSnap = false,
+    gridStep = 20,
+    shiftAxisLock = false,
+    snapThreshold = 8,
+  } = {}
+) {
+  const draggedEntries = Object.entries(initialPositions || {});
+  if (draggedEntries.length === 0) {
+    return { dx: rawDx, dy: rawDy, guides: { horizontal: null, vertical: null } };
+  }
+
+  let effDx = rawDx;
+  let effDy = rawDy;
+  let lockAxis = null; // 'x' -> horizontal-only (dy=0), 'y' -> vertical-only (dx=0)
+
+  if (shiftAxisLock) {
+    if (Math.abs(effDx) >= Math.abs(effDy)) {
+      lockAxis = 'x';
+      effDy = 0;
+    } else {
+      lockAxis = 'y';
+      effDx = 0;
+    }
+  }
+
+  const draggedIdSet = new Set(draggedEntries.map(([id]) => id));
+  const wiredNeighborIds = new Set();
+  for (const edge of edges || []) {
+    const u = edge.sourceNodeId || edge.from;
+    const v = edge.targetNodeId || edge.to;
+    if (draggedIdSet.has(u) && v && !draggedIdSet.has(v)) wiredNeighborIds.add(v);
+    if (draggedIdSet.has(v) && u && !draggedIdSet.has(u)) wiredNeighborIds.add(u);
+  }
+
+  const nodeById = new Map((allNodes || []).map((n) => [n.id, n]));
+
+  // Build alignment anchors for dragged node(s) at tentative raw position
+  const dragYAnchors = [];
+  const dragXAnchors = [];
+
+  for (const [id, start] of draggedEntries) {
+    const baseNode = nodeById.get(id);
+    if (!baseNode) continue;
+    const tentative = { ...baseNode, x: start.x + effDx, y: start.y + effDy };
+    const pipePorts = getNodePortsWorld(tentative).filter((p) => p.kind !== 'sensing');
+    const { anchorDx, anchorDy } = getNodePortAnchorOffset(baseNode);
+    const centerPt = {
+      nodeId: id,
+      x: tentative.x + anchorDx,
+      y: tentative.y + anchorDy,
+    };
+
+    const horizPorts = pipePorts.filter((p) => p.dx !== 0);
+    if (horizPorts.length > 0) {
+      for (const p of horizPorts) {
+        dragYAnchors.push({ x: p.x, y: p.y, isPrimaryPort: true });
+      }
+    } else {
+      dragYAnchors.push({ x: centerPt.x, y: centerPt.y, isPrimaryPort: false });
+    }
+
+    const vertPorts = pipePorts.filter((p) => p.dy !== 0);
+    for (const p of vertPorts) {
+      dragXAnchors.push({ x: p.x, y: p.y, isPrimaryPort: true, isCenterline: false });
+    }
+    dragXAnchors.push({
+      x: centerPt.x,
+      y: centerPt.y,
+      isPrimaryPort: false,
+      isCenterline: true,
+    });
+  }
+
+  // Build alignment anchors for non-dragged canvas nodes
+  const otherYAnchors = [];
+  const otherXAnchors = [];
+
+  for (const other of allNodes || []) {
+    if (draggedIdSet.has(other.id)) continue;
+    const isWired = wiredNeighborIds.has(other.id);
+    const pipePorts = getNodePortsWorld(other).filter((p) => p.kind !== 'sensing');
+    const { anchorDx, anchorDy } = getNodePortAnchorOffset(other);
+    const centerPt = {
+      x: other.x + anchorDx,
+      y: other.y + anchorDy,
+      isWired,
+    };
+
+    const horizPorts = pipePorts.filter((p) => p.dx !== 0);
+    if (horizPorts.length > 0) {
+      for (const p of horizPorts) {
+        otherYAnchors.push({ x: p.x, y: p.y, isWired, isPrimaryPort: true });
+      }
+    } else {
+      otherYAnchors.push({
+        x: centerPt.x,
+        y: centerPt.y,
+        isWired,
+        isPrimaryPort: false,
+      });
+    }
+
+    const vertPorts = pipePorts.filter((p) => p.dy !== 0);
+    for (const p of vertPorts) {
+      otherXAnchors.push({
+        x: p.x,
+        y: p.y,
+        isWired,
+        isPrimaryPort: true,
+        isCenterline: false,
+      });
+    }
+    otherXAnchors.push({
+      x: centerPt.x,
+      y: centerPt.y,
+      isWired,
+      isPrimaryPort: false,
+      isCenterline: true,
+    });
+  }
+
+  // Find best horizontal alignment (snaps Y)
+  const yThreshold = lockAxis === 'x' ? 0.5 : snapThreshold;
+  let bestY = null;
+  for (const d of dragYAnchors) {
+    for (const o of otherYAnchors) {
+      const deltaY = o.y - d.y;
+      const absDist = Math.abs(deltaY);
+      if (absDist > yThreshold) continue;
+      const tier =
+        o.isWired && d.isPrimaryPort && o.isPrimaryPort
+          ? 0
+          : d.isPrimaryPort && o.isPrimaryPort
+          ? 1
+          : o.isWired
+          ? 2
+          : 3;
+      const cand = {
+        tier,
+        absDist,
+        crossDist: Math.abs(o.x - d.x),
+        deltaY,
+        targetY: o.y,
+        dragPortX: d.x,
+        otherPortX: o.x,
+      };
+      if (isBetterAlignCandidate(cand, bestY)) {
+        bestY = cand;
+      }
+    }
+  }
+
+  // Find best vertical alignment (snaps X)
+  const xThreshold = lockAxis === 'y' ? 0.5 : snapThreshold;
+  let bestX = null;
+  for (const d of dragXAnchors) {
+    for (const o of otherXAnchors) {
+      // Avoid centerline-to-centerline X grabs on nodes sitting side-by-side on the same row
+      if ((d.isCenterline || o.isCenterline) && Math.abs(o.y - d.y) < 28) {
+        continue;
+      }
+      const deltaX = o.x - d.x;
+      const absDist = Math.abs(deltaX);
+      if (absDist > xThreshold) continue;
+      const tier =
+        o.isWired && d.isPrimaryPort && o.isPrimaryPort
+          ? 0
+          : d.isPrimaryPort && o.isPrimaryPort
+          ? 1
+          : o.isWired
+          ? 2
+          : 3;
+      const cand = {
+        tier,
+        absDist,
+        crossDist: Math.abs(o.y - d.y),
+        deltaX,
+        targetX: o.x,
+        dragPortY: d.y,
+        otherPortY: o.y,
+      };
+      if (isBetterAlignCandidate(cand, bestX)) {
+        bestX = cand;
+      }
+    }
+  }
+
+  // Primary node for port-centerline grid fallback
+  const [primaryId, primaryStart] = draggedEntries[0];
+  const primaryNode = nodeById.get(primaryId);
+  const { anchorDx: primaryAnchorDx, anchorDy: primaryAnchorDy } =
+    getNodePortAnchorOffset(primaryNode);
+
+  let finalDx;
+  if (lockAxis === 'y') {
+    finalDx = 0;
+  } else if (bestX) {
+    finalDx = effDx + bestX.deltaX;
+  } else if (gridSnap) {
+    const snappedCenterX =
+      Math.round((primaryStart.x + effDx + primaryAnchorDx) / gridStep) * gridStep;
+    finalDx = snappedCenterX - primaryAnchorDx - primaryStart.x;
+  } else {
+    finalDx = effDx;
+  }
+
+  let finalDy;
+  if (lockAxis === 'x') {
+    finalDy = 0;
+  } else if (bestY) {
+    finalDy = effDy + bestY.deltaY;
+  } else if (gridSnap) {
+    const snappedCenterY =
+      Math.round((primaryStart.y + effDy + primaryAnchorDy) / gridStep) * gridStep;
+    finalDy = snappedCenterY - primaryAnchorDy - primaryStart.y;
+  } else {
+    finalDy = effDy;
+  }
+
+  const horizontal = bestY
+    ? (() => {
+        const p1x = bestY.dragPortX + (finalDx - effDx);
+        const p2x = bestY.otherPortX;
+        return {
+          y: bestY.targetY,
+          x1: Math.min(p1x, p2x) - 18,
+          x2: Math.max(p1x, p2x) + 18,
+          p1x,
+          p2x,
+        };
+      })()
+    : null;
+
+  const vertical = bestX
+    ? (() => {
+        const p1y = bestX.dragPortY + (finalDy - effDy);
+        const p2y = bestX.otherPortY;
+        return {
+          x: bestX.targetX,
+          y1: Math.min(p1y, p2y) - 18,
+          y2: Math.max(p1y, p2y) + 18,
+          p1y,
+          p2y,
+        };
+      })()
+    : null;
+
+  return {
+    dx: finalDx,
+    dy: finalDy,
+    guides: { horizontal, vertical },
+  };
+}
+
+/**
  * Resolves a specific port on a node (falling back cleanly if legacy port name 'bottom' is used on SSV/reg).
  */
 export function resolvePort(node, portId, otherNode) {
@@ -172,13 +533,17 @@ export function findNearestPort(
   nodes,
   excludeNodeId,
   snapRadius = 24,
-  portKind = null
+  portKind = null,
+  options = {}
 ) {
+  const { excludeTypes = null, includeTypes = null } = options || {};
   let closest = null;
   let bestDist = snapRadius;
 
   for (const node of nodes) {
     if (node.id === excludeNodeId) continue;
+    if (excludeTypes && excludeTypes.has(node.type)) continue;
+    if (includeTypes && !includeTypes.has(node.type)) continue;
     const ports = getNodePortsWorld(node);
     for (const p of ports) {
       if (portKind && p.kind !== portKind) continue;
@@ -271,6 +636,7 @@ export function projectPointOntoPolyline(worldPt, points) {
         y: py,
         t: Number(t.toFixed(4)),
         dist,
+        isHoriz,
         dx: isHoriz ? 0 : 1,
         dy: isHoriz ? 1 : 0,
       };
@@ -323,18 +689,45 @@ export function computeOrthogonalPoints(src, dst, waypoints = [], forceOrthogona
   const dx = dst.x - src.x;
   const dy = dst.y - src.y;
 
-  if (!forceOrthogonal && Math.abs(dy) < 4 && (src.dx !== 0 || dst.dx !== 0)) {
+  // Snap nearly-collinear horizontal endpoints (within <= 2px) into a single straight segment (zero micro-kinks)
+  const horizForward =
+    (src.id === 'tap' && src.dx !== 0) ||
+    (src.dx !== 0 &&
+      dst.dx !== 0 &&
+      ((src.dx > 0 && dst.x >= src.x) || (src.dx < 0 && dst.x <= src.x))) ||
+    (src.dx !== 0 &&
+      dst.dx === 0 &&
+      ((src.dx > 0 && dst.x >= src.x) || (src.dx < 0 && dst.x <= src.x))) ||
+    (src.dx === 0 &&
+      dst.dx !== 0 &&
+      ((dst.dx < 0 && src.x <= dst.x) || (dst.dx > 0 && src.x >= dst.x)));
+
+  if (Math.abs(dy) <= 2 && horizForward) {
+    const alignedY = Math.round(((src.y + dst.y) / 2) * 10) / 10;
     return [
-      { x: src.x, y: src.y },
-      { x: dst.x, y: src.y },
-      { x: dst.x, y: dst.y },
+      { x: src.x, y: alignedY },
+      { x: dst.x, y: alignedY },
     ];
   }
-  if (!forceOrthogonal && Math.abs(dx) < 4 && (src.dy !== 0 || dst.dy !== 0)) {
+
+  // Snap nearly-collinear vertical endpoints (within <= 2px) into a single straight segment (zero micro-kinks)
+  const vertForward =
+    (src.id === 'tap' && src.dy !== 0) ||
+    (src.dy !== 0 &&
+      dst.dy !== 0 &&
+      ((src.dy > 0 && dst.y >= src.y) || (src.dy < 0 && dst.y <= src.y))) ||
+    (src.dy !== 0 &&
+      dst.dy === 0 &&
+      ((src.dy > 0 && dst.y >= src.y) || (src.dy < 0 && dst.y <= src.y))) ||
+    (src.dy === 0 &&
+      dst.dy !== 0 &&
+      ((dst.dy < 0 && src.y <= dst.y) || (dst.dy > 0 && src.y >= dst.y)));
+
+  if (Math.abs(dx) <= 2 && vertForward) {
+    const alignedX = Math.round(((src.x + dst.x) / 2) * 10) / 10;
     return [
-      { x: src.x, y: src.y },
-      { x: src.x, y: dst.y },
-      { x: dst.x, y: dst.y },
+      { x: alignedX, y: src.y },
+      { x: alignedX, y: dst.y },
     ];
   }
 
@@ -421,11 +814,12 @@ export function resolveEdgePolyline(edge, nodeMap, edgeMap, depth = 0) {
       const hostRes = resolveEdgePolyline(hostEdge, nodeMap, edgeMap, depth + 1);
       if (hostRes?.points?.length >= 2) {
         const tapPt = pointAtNormalizedT(hostRes.points, edge.sourceTap.t ?? 0.5);
+        const isSensing = edge.wireType === 'sensing' || edge.kind === 'sensing';
         srcPort = {
           nodeId: null,
           edgeId: hostEdge.id,
           id: 'tap',
-          kind: 'sensing',
+          kind: isSensing ? 'sensing' : 'pipe',
           x: tapPt.x,
           y: tapPt.y,
           dx: tapPt.dx,
@@ -447,6 +841,7 @@ export function resolveEdgePolyline(edge, nodeMap, edgeMap, depth = 0) {
 
   let points;
   if (
+    !edge.sourceTap?.edgeId &&
     edge.kind === 'instrument' &&
     toNode.tapX !== undefined &&
     toNode.tapY !== undefined &&
@@ -470,11 +865,24 @@ export function resolveEdgePolyline(edge, nodeMap, edgeMap, depth = 0) {
 
 /**
  * Finds the nearest pipe or sensing line tap point within `maxDist` world units.
+ * Pass `{ processOnly: true }` when mounting PG, Relief Valve, or Purging Point onto main process pipes.
  */
-export function findNearestPipeTap(worldPt, edges, nodeMap, edgeMap, maxDist = 18) {
+export function findNearestPipeTap(
+  worldPt,
+  edges,
+  nodeMap,
+  edgeMap,
+  maxDist = 18,
+  { processOnly = false, excludeEdgeId = null } = {}
+) {
   let best = null;
   for (const edge of edges) {
+    if (excludeEdgeId && edge.id === excludeEdgeId) continue;
     if (edge.kind === 'instrument') continue;
+    const isSensing = edge.wireType === 'sensing' || edge.kind === 'sensing';
+    if (processOnly && (isSensing || edge.kind === 'branch' || edge.sourceTap?.edgeId)) {
+      continue;
+    }
     const res = resolveEdgePolyline(edge, nodeMap, edgeMap);
     if (!res?.points || res.points.length < 2) continue;
     const proj = projectPointOntoPolyline(worldPt, res.points);
@@ -482,7 +890,7 @@ export function findNearestPipeTap(worldPt, edges, nodeMap, edgeMap, maxDist = 1
       if (!best || proj.dist < best.dist) {
         best = {
           edgeId: edge.id,
-          isSensingHost: edge.wireType === 'sensing' || edge.kind === 'sensing',
+          isSensingHost: isSensing,
           ...proj,
         };
       }

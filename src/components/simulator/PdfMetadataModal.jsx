@@ -36,6 +36,10 @@ export default function PdfMetadataModal() {
   const pdfSelectedBomKeys = useCmsStore((s) => s.pdfSelectedBomKeys);
   const includeFullBomPage = useCmsStore((s) => s.includeFullBomPage);
   const setIncludeFullBomPage = useCmsStore((s) => s.setIncludeFullBomPage);
+  const bomExtraQtyByKey = useCmsStore((s) => s.bomExtraQtyByKey);
+  const customBomItems = useCmsStore((s) => s.customBomItems);
+  const showSpareTagOnPdf = useCmsStore((s) => s.showSpareTagOnPdf);
+  const setShowSpareTagOnPdf = useCmsStore((s) => s.setShowSpareTagOnPdf);
   const setActiveTab = useCmsStore((s) => s.setActiveTab);
   const setSimField = useCmsStore((s) => s.setSimField);
 
@@ -80,8 +84,16 @@ export default function PdfMetadataModal() {
   const sensingLineInches = calcResults?.regulatorSizing?.sensingLineInches || 60;
 
   const canvasBom = useMemo(
-    () => aggregateCanvasBom(nodes, edges, sensingLineFactor, sensingLineInches),
-    [nodes, edges, sensingLineFactor, sensingLineInches]
+    () =>
+      aggregateCanvasBom(
+        nodes,
+        edges,
+        sensingLineFactor,
+        sensingLineInches,
+        bomExtraQtyByKey,
+        customBomItems
+      ),
+    [nodes, edges, sensingLineFactor, sensingLineInches, bomExtraQtyByKey, customBomItems]
   );
 
   const selectedBomKeySet = useMemo(
@@ -90,8 +102,11 @@ export default function PdfMetadataModal() {
   );
 
   const page1Layout = useMemo(
-    () => buildBalancedPage1BomLayout(canvasBom.items, selectedBomKeySet),
-    [canvasBom.items, selectedBomKeySet]
+    () =>
+      buildBalancedPage1BomLayout(canvasBom.items, selectedBomKeySet, {
+        showSpareTag: showSpareTagOnPdf !== false,
+      }),
+    [canvasBom.items, selectedBomKeySet, showSpareTagOnPdf]
   );
 
   const previewCss = useMemo(
@@ -253,6 +268,30 @@ export default function PdfMetadataModal() {
               </span>
             </label>
 
+            <label className="inline-flex items-center gap-sm cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showSpareTagOnPdf !== false}
+                onChange={(e) => setShowSpareTagOnPdf(e.target.checked)}
+                className="rounded-xs border-outline text-primary focus:ring-0"
+              />
+              <span className="font-body text-body-sm text-on-surface">
+                Show &quot;+spare&quot; tag on Page 1 BOM{' '}
+                <span className="font-mono text-[11px] text-on-surface-variant">
+                  {showSpareTagOnPdf !== false ? '(12 NOS, +2 spare)' : '(12 NOS)'}
+                </span>
+              </span>
+            </label>
+
+            {canvasBom.totalExtraQty > 0 && (
+              <p className="font-mono text-[11px] px-sm py-xs rounded-xs border bg-amber-50 border-amber-200 text-amber-900">
+                +{canvasBom.totalExtraQty} extra safety/spare units across{' '}
+                {canvasBom.adjustedCount} row(s) · Order Qty {canvasBom.totalFinalQty} Nos.
+                (Base {canvasBom.totalCanvasQty} + {canvasBom.totalExtraQty} extra). Page 2
+                always prints the full Design / Extra / Order breakdown.
+              </p>
+            )}
+
             {canvasBom.uniqueCount === 0 && (
               <span className="font-label text-label-sm text-tertiary">
                 Canvas is empty — BOM will be blank until components are placed.
@@ -295,6 +334,9 @@ export default function PdfMetadataModal() {
                   metadata={draft}
                   selectedBomKeys={Array.from(selectedBomKeySet)}
                   includeFullBomPage={includeFullBomPage}
+                  bomExtraQtyByKey={bomExtraQtyByKey}
+                  customBomItems={customBomItems}
+                  showSpareTag={showSpareTagOnPdf !== false}
                 />
               </div>
             </div>
@@ -552,6 +594,9 @@ export default function PdfMetadataModal() {
           metadata={draft}
           selectedBomKeys={Array.from(selectedBomKeySet)}
           includeFullBomPage={includeFullBomPage}
+          bomExtraQtyByKey={bomExtraQtyByKey}
+          customBomItems={customBomItems}
+          showSpareTag={showSpareTagOnPdf !== false}
         />
       </div>
     </div>

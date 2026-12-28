@@ -13,6 +13,9 @@ import { resolveEdgePolyline } from '../simulator/portUtils.js';
 const CATEGORY_ORDER = {
   ij: 1,
   bv: 2,
+  check_valve: 2.2,
+  globe_valve: 2.4,
+  butterfly_valve: 2.6,
   flange: 3,
   fs: 4,
   dgf: 5,
@@ -24,6 +27,8 @@ const CATEGORY_ORDER = {
   rv: 9,
   tm: 10,
   meter: 10,
+  diaphragm_meter: 10.2,
+  rotary_meter: 10.4,
   pg: 11,
   purging_point: 12,
   offtake_point: 13,
@@ -38,10 +43,15 @@ const CATEGORY_ORDER = {
 const EXCLUDED_VIRTUAL_TYPES = new Set(['drs', 'outlet']);
 const FLANGEABLE_TYPES = new Set([
   'bv',
+  'check_valve',
+  'globe_valve',
+  'butterfly_valve',
   'fs',
   'dgf',
   'tm',
   'meter',
+  'diaphragm_meter',
+  'rotary_meter',
   'reg_ssv',
   'ssv',
   'reg',
@@ -84,6 +94,9 @@ function formatSize(node) {
   }
   if (node.sizeOption && !/psig/i.test(node.sizeOption)) return node.sizeOption;
   if (node.nominalSize !== undefined && node.nominalSize !== null) {
+    const n = Number(node.nominalSize);
+    if (Math.abs(n - 0.75) < 0.01) return '3/4"';
+    if (Math.abs(n - 0.5) < 0.01) return '1/2"';
     return `${node.nominalSize}"`;
   }
   return '4"';
@@ -97,10 +110,27 @@ export function detectHostPipeDiaForPg(pgNode, edges = [], nodeMap = new Map()) 
   if (!pgNode) return '4"';
   if (pgNode.hostPipeDia) return normalizeDiaString(pgNode.hostPipeDia, '4"');
 
+  const edgeMap = new Map(edges.map((e) => [e.id, e]));
+
   for (const e of edges) {
     const u = e.sourceNodeId || e.from;
     const v = e.targetNodeId || e.to;
     if (u !== pgNode.id && v !== pgNode.id) continue;
+
+    // If pipe-tapped directly onto a process pipe via sourceTap, read the host pipe's diameter
+    if (e.sourceTap?.edgeId) {
+      const hostEdge = edgeMap.get(e.sourceTap.edgeId);
+      if (hostEdge) {
+        const hostDia = Number(hostEdge.pipeSizeInch || hostEdge.nominalSize);
+        if (Number.isFinite(hostDia) && hostDia >= 1) {
+          return `${hostDia}"`;
+        }
+        const hFrom = nodeMap.get(hostEdge.sourceNodeId || hostEdge.from);
+        const hTo = nodeMap.get(hostEdge.targetNodeId || hostEdge.to);
+        const candidate = hFrom?.nominalSize || hTo?.nominalSize;
+        if (Number(candidate) >= 1) return `${candidate}"`;
+      }
+    }
 
     // Prefer explicit host pipe diameter on connecting edge if >= 1"
     const edgeDia = Number(e.pipeSizeInch || e.nominalSize);
@@ -194,10 +224,16 @@ function addOrMergeGroup(groups, item) {
   }
 }
 
+function isNodeFlanged(node) {
+  if (typeof node.withFlange === 'boolean') return node.withFlange;
+  if (node.type === 'diaphragm_meter') return (Number(node.nominalSize) || 1) >= 2;
+  return true;
+}
+
 function describeNode(node) {
   const size = formatSize(node);
   const ansi = node.ansiClass || '150#';
-  const withFlange = node.withFlange !== false;
+  const withFlange = isNodeFlanged(node);
   const endConnLabel = withFlange ? 'Flanged' : 'Welded / Threaded';
   const rating = node.type === 'pg' ? '4" Dial SS316' : `ANSI ${ansi}`;
 
@@ -219,6 +255,36 @@ function describeNode(node) {
         name: withFlange ? 'Flanged Ball Valve' : 'Ball Valve (Welded / Threaded)',
         officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Ball Valve`,
         spec: `${size} ANSI ${ansi} Full Bore · ${endConnLabel}`,
+        rating,
+        category: 'Valves',
+      };
+    case 'check_valve':
+      return {
+        groupType: 'check_valve',
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Check Valve`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Check Valve`,
+        spec: `${size} ANSI ${ansi} Swing Non-Return · ${endConnLabel}`,
+        rating,
+        category: 'Valves',
+      };
+    case 'globe_valve':
+      return {
+        groupType: 'globe_valve',
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Globe Valve`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Globe Valve`,
+        spec: `${size} ANSI ${ansi} Throttling Globe · ${endConnLabel}`,
+        rating,
+        category: 'Valves',
+      };
+    case 'butterfly_valve':
+      return {
+        groupType: 'butterfly_valve',
+        keyExtra: withFlange ? 'flanged' : 'non-flanged',
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Butterfly Valve`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}Butterfly Valve`,
+        spec: `${size} ANSI ${ansi} Quarter-Turn Wafer/Lug · ${endConnLabel}`,
         rating,
         category: 'Valves',
       };
@@ -299,15 +365,39 @@ function describeNode(node) {
       };
     case 'tm':
     case 'meter': {
-      const gSize = node.gSize || 'G-250';
+      const gSize = node.gSize || node.rating || 'G-250';
       return {
         groupType: 'tm',
         keyExtra: `${gSize}|${withFlange ? 'flanged' : 'non-flanged'}`,
         name: withFlange
           ? 'Turbine Gas Meter + EVC (Flanged)'
           : 'Turbine Gas Meter + EVC (Non-Flanged)',
-        officialName: `${size} ${ansi} ${gSize} Turbine Meter`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}${gSize} Turbine Meter`,
         spec: `${size} ${gSize} ANSI ${ansi} · ${endConnLabel}`,
+        rating,
+        category: 'Metering',
+      };
+    }
+    case 'diaphragm_meter': {
+      const gSize = node.gSize || node.rating || 'G-10';
+      return {
+        groupType: 'diaphragm_meter',
+        keyExtra: `${gSize}|${withFlange ? 'flanged' : 'non-flanged'}`,
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}${gSize} Diaphragm Meter`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}${gSize} Diaphragm Meter`,
+        spec: `${size} ${gSize} PD Diaphragm · ${endConnLabel}`,
+        rating,
+        category: 'Metering',
+      };
+    }
+    case 'rotary_meter': {
+      const gSize = node.gSize || node.rating || 'G-40';
+      return {
+        groupType: 'rotary_meter',
+        keyExtra: `${gSize}|${withFlange ? 'flanged' : 'non-flanged'}`,
+        name: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}${gSize} Rotary Meter`,
+        officialName: `${size} ${ansi} ${withFlange ? 'Flanged ' : ''}${gSize} Rotary Meter`,
+        spec: `${size} ${gSize} Rotary PD · ${endConnLabel}`,
         rating,
         category: 'Metering',
       };
@@ -344,16 +434,32 @@ function describeNode(node) {
         rating,
         category: 'Piping / Branch',
       };
-    case 'tee':
+    case 'elbow': {
+      const sch = node.schedule || 'Sch-40';
       return {
-        groupType: 'tee',
+        groupType: 'elbow',
         keyExtra: '',
-        name: 'Header Tee / Pipe Fitting',
-        officialName: `${size} Equal Tee Sch-40`,
-        spec: `${size} Sch-40 Carbon Steel`,
+        keyRating: sch,
+        name: `${size} 90° Elbow (${sch})`,
+        officialName: `${size} 90 Deg Elbow ${sch}`,
+        spec: `${size} ${sch} Butt-Weld Carbon Steel`,
         rating: 'ASTM A234 WPB',
         category: 'Piping',
       };
+    }
+    case 'tee': {
+      const sch = node.schedule || 'Sch-40';
+      return {
+        groupType: 'tee',
+        keyExtra: '',
+        keyRating: sch,
+        name: `${size} Equal Tee (${sch})`,
+        officialName: `${size} Equal Tee ${sch}`,
+        spec: `${size} ${sch} Butt-Weld Carbon Steel`,
+        rating: 'ASTM A234 WPB',
+        category: 'Piping',
+      };
+    }
     default:
       return {
         groupType: node.type || 'other',
@@ -460,11 +566,55 @@ function addElbow(groups, sizeStr, qty, sourceCtx = {}) {
  * branch OLETs, nipples, elbows, line pipes, and sensing line accessories
  * into a clean, sorted, grouped Bill of Materials.
  */
+/**
+ * Sanitizes a user-entered extra/spare qty value to a non-negative integer.
+ */
+export function sanitizeExtraQty(value) {
+  const num = Math.floor(Number(value) || 0);
+  return num > 0 ? num : 0;
+}
+
+/**
+ * Formats an uppercase official quantity string (`1 NO`, `12 NOS`, `12 METER`, `10 SET`, `12.5 FT`).
+ */
+export function formatOfficialQty(qty, customUnit = null) {
+  const num = Number(qty) || 0;
+  const cleanQty = Number.isInteger(num) ? num : Number(num.toFixed(2));
+  if (customUnit) {
+    const u = String(customUnit).trim().toUpperCase();
+    if (u === 'NOS' || u === 'NO') {
+      return cleanQty === 1 ? '1 NO' : `${cleanQty} NOS`;
+    }
+    return `${cleanQty} ${u}`;
+  }
+  return cleanQty === 1 ? '1 NO' : `${cleanQty} NOS`;
+}
+
+export const CUSTOM_BOM_UNITS = ['METER', 'FT', 'NOS', 'NO', 'SET', 'LOT'];
+export const CUSTOM_BOM_CATEGORIES = [
+  'Line Pipe',
+  'Fittings',
+  'Valves',
+  'Accessories',
+  'Custom',
+];
+
+function customCategoryToGroupType(category) {
+  const norm = String(category || '').toLowerCase();
+  if (norm.includes('pipe')) return 'custom_line_pipe';
+  if (norm.includes('fitting')) return 'custom_fittings';
+  if (norm.includes('valve')) return 'custom_valves';
+  if (norm.includes('accessor')) return 'custom_accessories';
+  return 'custom_item';
+}
+
 export function aggregateCanvasBom(
   nodes = [],
   edges = [],
   sensingLineFactor = 10,
-  sensingLineInches = null
+  sensingLineInches = null,
+  bomExtraQtyByKey = {},
+  customBomItems = []
 ) {
   const groups = new Map();
   let boundaryCount = 0;
@@ -481,7 +631,8 @@ export function aggregateCanvasBom(
     const size = formatSize(node);
     const ansi = node.ansiClass || '150#';
     const desc = describeNode(node);
-    const key = `${desc.groupType}|${size}|${ansi}|${desc.keyExtra || ''}`;
+    const keyRating = desc.keyRating || ansi;
+    const key = `${desc.groupType}|${size}|${keyRating}|${desc.keyExtra || ''}`;
 
     addOrMergeGroup(groups, {
       key,
@@ -489,7 +640,7 @@ export function aggregateCanvasBom(
       sortOrder: CATEGORY_ORDER[desc.groupType] ?? 50,
       size,
       nominalSize: parseSizeInches(size),
-      ansiClass: ansi,
+      ansiClass: keyRating,
       name: desc.name,
       officialName: desc.officialName,
       spec: desc.spec,
@@ -503,7 +654,7 @@ export function aggregateCanvasBom(
     });
 
     // Rule 1: Flanged vs. Non-Flanged (+2 matching RF Flanges per unit for BV, FS, DGF, Turbine Meter)
-    if (FLANGEABLE_TYPES.has(node.type) && node.withFlange !== false) {
+    if (FLANGEABLE_TYPES.has(node.type) && isNodeFlanged(node)) {
       addFlange(groups, size, ansi, 2, node.id);
     }
 
@@ -529,12 +680,12 @@ export function aggregateCanvasBom(
     }
   }
 
-  // Count wired process Line Pipes (API 5L Gr-B) & 90° Elbows directly from canvas pipe edges
+  // Count non-length 90° Elbow bends from routed canvas pipe wires
+  // (P&ID drawings are schematic / "Not to be Scaled" — never auto-calculate pipe lengths from pixels)
   const pipeEdges = edges.filter(
     (e) => e.wireType !== 'sensing' && e.kind !== 'sensing' && e.kind !== 'instrument'
   );
 
-  const pipeLenBySize = new Map();
   const elbowsBySize = new Map();
 
   for (const edge of pipeEdges) {
@@ -548,17 +699,6 @@ export function aggregateCanvasBom(
       Number(fromNode?.nominalSize) ||
       Number(toNode?.nominalSize) ||
       4;
-
-    let segLenPx = 0;
-    for (let i = 0; i < pts.length - 1; i++) {
-      segLenPx += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-    }
-    if (segLenPx > 4) {
-      if (!pipeLenBySize.has(sz)) pipeLenBySize.set(sz, { pxLen: 0, edgeIds: [] });
-      const pEntry = pipeLenBySize.get(sz);
-      pEntry.pxLen += segLenPx;
-      pEntry.edgeIds.push(edge.id);
-    }
 
     let bends = 0;
     for (let i = 1; i < pts.length - 1; i++) {
@@ -605,29 +745,6 @@ export function aggregateCanvasBom(
       });
     }
     addElbow(groups, sizeStr, info.count, { isAuto: true });
-  }
-
-  for (const [sz, info] of pipeLenBySize.entries()) {
-    const sizeStr = `${sz}"`;
-    const meters = Math.max(1, Math.round(info.pxLen / 65));
-    addOrMergeGroup(groups, {
-      key: `line_pipe|${sizeStr}|API 5L|`,
-      groupType: 'line_pipe',
-      sortOrder: CATEGORY_ORDER.line_pipe,
-      size: sizeStr,
-      nominalSize: sz,
-      ansiClass: 'API 5L Gr-B',
-      name: `${sizeStr} API 5L Gr-B Line Pipe`,
-      officialName: `${sizeStr} NB API 5L Gr-B Line Pipe`,
-      spec: `${sizeStr} NB Sch-40 Carbon Steel`,
-      rating: 'API 5L Gr-B',
-      category: 'Piping',
-      qty: meters,
-      customUnit: 'METER',
-      isAuto: true,
-      nodeIds: [],
-      edgeIds: info.edgeIds,
-    });
   }
 
   // Rule 4: Sensing Line (`wireType === 'sensing'`) Auto-BOM
@@ -700,18 +817,89 @@ export function aggregateCanvasBom(
     return a.name.localeCompare(b.name);
   });
 
-  const items = sorted.map((item, idx) => ({
+  // Additive safety/spare delta map: stale keys of deleted components are naturally ignored
+  const extrasMap =
+    bomExtraQtyByKey && typeof bomExtraQtyByKey === 'object' ? bomExtraQtyByKey : {};
+
+  const canvasItems = sorted.map((item) => {
+    const canvasQty = Number(item.qty) || 0;
+    const extraQty = sanitizeExtraQty(extrasMap[item.key]);
+    const finalQty = canvasQty + extraQty;
+    return {
+      ...item,
+      canvasQty,
+      extraQty,
+      qty: finalQty,
+      finalQty,
+      isAdjusted: extraQty > 0,
+      isCustom: false,
+      unit: item.customUnit || (finalQty === 1 ? 'No.' : 'Nos.'),
+    };
+  });
+
+  // Append user-entered Manual / Custom BOM items (e.g., Line Pipe lengths, gasket/bolt sets)
+  const safeCustomList = Array.isArray(customBomItems) ? customBomItems : [];
+  const manualItems = safeCustomList
+    .filter((c) => c && c.id && String(c.description || '').trim())
+    .map((c) => {
+      const desc = String(c.description).trim();
+      const category = String(c.category || 'Line Pipe & Custom').trim();
+      const rawUnit = String(c.unit || 'NOS').trim().toUpperCase();
+      const unit = CUSTOM_BOM_UNITS.includes(rawUnit) ? rawUnit : 'NOS';
+      const baseQty = Math.max(0.01, Number(c.qty) || 1);
+      const canvasQty = Number.isInteger(baseQty) ? baseQty : Number(baseQty.toFixed(2));
+      const extraQty = sanitizeExtraQty(extrasMap[c.id]);
+      const finalQtyRaw = canvasQty + extraQty;
+      const finalQty = Number.isInteger(finalQtyRaw)
+        ? finalQtyRaw
+        : Number(finalQtyRaw.toFixed(2));
+      return {
+        key: c.id,
+        id: c.id,
+        groupType: customCategoryToGroupType(category),
+        sortOrder: 99,
+        size: '',
+        nominalSize: 0,
+        ansiClass: '',
+        name: desc,
+        description: desc,
+        officialName: desc,
+        spec: category,
+        rating: 'Manual Entry',
+        category,
+        canvasQty,
+        extraQty,
+        qty: finalQty,
+        finalQty,
+        isAdjusted: extraQty > 0,
+        isAuto: false,
+        isCustom: true,
+        customUnit: unit,
+        unit,
+        nodeIds: [],
+        edgeIds: [],
+      };
+    });
+
+  const items = [...canvasItems, ...manualItems].map((item, idx) => ({
     ...item,
     itemNo: String(idx + 1).padStart(2, '0'),
-    unit: item.customUnit || (item.qty === 1 ? 'No.' : 'Nos.'),
   }));
 
-  const totalQty = items.reduce((sum, item) => sum + item.qty, 0);
+  const round2 = (n) => (Number.isInteger(n) ? n : Number(n.toFixed(2)));
+  const totalCanvasQty = round2(items.reduce((sum, item) => sum + item.canvasQty, 0));
+  const totalExtraQty = round2(items.reduce((sum, item) => sum + item.extraQty, 0));
+  const totalFinalQty = round2(totalCanvasQty + totalExtraQty);
 
   return {
     items,
     uniqueCount: items.length,
-    totalQty,
+    customCount: manualItems.length,
+    totalQty: totalFinalQty,
+    totalCanvasQty,
+    totalExtraQty,
+    totalFinalQty,
+    adjustedCount: items.filter((i) => i.isAdjusted).length,
     boundaryCount,
   };
 }
@@ -723,6 +911,9 @@ export function aggregateCanvasBom(
 export const MAJOR_BOM_GROUP_TYPES = new Set([
   'ij',
   'bv',
+  'check_valve',
+  'globe_valve',
+  'butterfly_valve',
   'fs',
   'dgf',
   'ssv',
@@ -731,6 +922,8 @@ export const MAJOR_BOM_GROUP_TYPES = new Set([
   'rv',
   'tm',
   'meter',
+  'diaphragm_meter',
+  'rotary_meter',
   'pg',
   'sensing_line',
 ]);
@@ -742,6 +935,7 @@ export const MAJOR_BOM_GROUP_TYPES = new Set([
  */
 export function isMajorBomItem(item) {
   if (!item) return false;
+  if (item.isCustom) return true;
   return MAJOR_BOM_GROUP_TYPES.has(item.groupType) && !item.isAuto;
 }
 
@@ -787,7 +981,12 @@ export function resolveActiveSelectedBomKeySet(items = [], pdfSelectedBomKeys = 
  * dynamically re-numbers sequentially (`01`, `02`... and `a.`, `b.`...), and
  * balances them across 2 columns by visual line height weight so nothing clips.
  */
-export function buildBalancedPage1BomLayout(items = [], selectedKeySet = null) {
+export function buildBalancedPage1BomLayout(
+  items = [],
+  selectedKeySet = null,
+  options = {}
+) {
+  const showSpareTag = options?.showSpareTag !== false;
   const totalCount = items.length;
   const filtered = selectedKeySet
     ? items.filter((item) => selectedKeySet.has(item.key))
@@ -809,15 +1008,12 @@ export function buildBalancedPage1BomLayout(items = [], selectedKeySet = null) {
     const list = byFamily.get(fam);
     const itemNo = String(idx + 1).padStart(2, '0');
     const lines = list.map((it, subIdx) => {
-      const qtyUnit =
-        it.customUnit === 'METER'
-          ? `${it.qty} METER`
-          : it.qty === 1
-          ? '1 NO'
-          : `${it.qty} NOS`;
+      const qtyUnit = formatOfficialQty(it.qty, it.customUnit);
+      const extra = Number(it.extraQty) || 0;
+      const spareTag = showSpareTag && extra > 0 ? `, +${extra} spare` : '';
       const baseDesc = it.officialName || `${it.spec} ${it.name}`;
       const prefix = list.length > 1 ? `${String.fromCharCode(97 + subIdx)}. ` : '';
-      return `${prefix}${baseDesc} (${qtyUnit})`;
+      return `${prefix}${baseDesc} (${qtyUnit}${spareTag})`;
     });
     const weight = lines.length + 0.35;
     return { itemNo, groupType: fam, lines, weight };
@@ -869,6 +1065,8 @@ export function buildBalancedPage1BomLayout(items = [], selectedKeySet = null) {
   return {
     left,
     right,
+    showSpareTag,
+    adjustedSelectedCount: filtered.filter((it) => Number(it.extraQty) > 0).length,
     totalGroups: groups.length,
     selectedCount: filtered.length,
     totalCount,

@@ -9,9 +9,144 @@ function getCadSizeLabel(node) {
     return node.sizeOption;
   }
   if (node.nominalSize !== undefined && node.nominalSize !== null) {
+    const n = Number(node.nominalSize);
+    if (Math.abs(n - 0.75) < 0.01) return '3/4"';
+    if (Math.abs(n - 0.5) < 0.01) return '1/2"';
     return `${node.nominalSize}"`;
   }
   return '4"';
+}
+
+function isNodeFlanged(node) {
+  if (typeof node.withFlange === 'boolean') return node.withFlange;
+  if (node.type === 'diaphragm_meter') return (Number(node.nominalSize) || 1) >= 2;
+  return true;
+}
+
+/**
+ * Unified mating flange & horizontal pipe-stub sub-component shared by ALL 12 flangeable
+ * P&ID equipment types across both `interactive` and `cad-print` render modes.
+ *
+ * - Always renders clean horizontal pipe stubs from `portSpan` into `bodyHalfW`.
+ * - When `flanged === true`:
+ *   - `interactive`: renders crisp vertical mating flange collars (`#334155` / `#CBD5E1`)
+ *     with subtle bolt-stud ticks outside each end of the body (`3px–4px` clear gap).
+ *   - `cad-print`: renders 2 pure-black `#000000` (`strokeWidth=1.6`) vertical flange bars.
+ * - When `flanged === false`: renders ZERO outer vertical flange bars in BOTH modes.
+ */
+function FlangeEnds({
+  flanged,
+  mode = 'interactive',
+  portSpan,
+  bodyHalfW,
+  flangeX,
+  halfHeight = 11,
+  showLeft = true,
+  showRight = true,
+  stubStroke,
+  isDark = false,
+}) {
+  const fx = flangeX !== undefined ? flangeX : (portSpan + bodyHalfW) / 2;
+  const isCad = mode === 'cad-print';
+  const lineCol = isCad ? '#000000' : stubStroke || (isDark ? '#94A3B8' : '#475569');
+  const stubW = isCad ? 1.25 : 2;
+  const barCol = isCad ? '#000000' : isDark ? '#CBD5E1' : '#334155';
+  const barW = isCad ? 1.6 : 2.3;
+  const boltY = Math.max(4, halfHeight - 3.2);
+
+  return (
+    <g className="pid-flange-ends" data-flanged={flanged ? 'true' : 'false'}>
+      {/* Horizontal inlet & outlet pipe stubs connecting ports cleanly into body */}
+      {showLeft && (
+        <line
+          x1={-portSpan}
+          y1="0"
+          x2={-bodyHalfW}
+          y2="0"
+          stroke={lineCol}
+          strokeWidth={stubW}
+        />
+      )}
+      {showRight && (
+        <line
+          x1={bodyHalfW}
+          y1="0"
+          x2={portSpan}
+          y2="0"
+          stroke={lineCol}
+          strokeWidth={stubW}
+        />
+      )}
+
+      {/* Outer vertical mating flange bars (shown strictly when `flanged === true`) */}
+      {flanged && showLeft && (
+        <g data-flange-side="left">
+          <line
+            x1={-fx}
+            y1={-halfHeight}
+            x2={-fx}
+            y2={halfHeight}
+            stroke={barCol}
+            strokeWidth={barW}
+            strokeLinecap={isCad ? 'butt' : 'round'}
+          />
+          {!isCad && (
+            <>
+              <line
+                x1={-fx - 2}
+                y1={-boltY}
+                x2={-fx + 2}
+                y2={-boltY}
+                stroke={barCol}
+                strokeWidth="1.2"
+              />
+              <line
+                x1={-fx - 2}
+                y1={boltY}
+                x2={-fx + 2}
+                y2={boltY}
+                stroke={barCol}
+                strokeWidth="1.2"
+              />
+            </>
+          )}
+        </g>
+      )}
+      {flanged && showRight && (
+        <g data-flange-side="right">
+          <line
+            x1={fx}
+            y1={-halfHeight}
+            x2={fx}
+            y2={halfHeight}
+            stroke={barCol}
+            strokeWidth={barW}
+            strokeLinecap={isCad ? 'butt' : 'round'}
+          />
+          {!isCad && (
+            <>
+              <line
+                x1={fx - 2}
+                y1={-boltY}
+                x2={fx + 2}
+                y2={-boltY}
+                stroke={barCol}
+                strokeWidth="1.2"
+              />
+              <line
+                x1={fx - 2}
+                y1={boltY}
+                x2={fx + 2}
+                y2={boltY}
+                stroke={barCol}
+                strokeWidth="1.2"
+              />
+            </>
+          )}
+        </g>
+      )}
+    </g>
+  );
 }
 
 /**
@@ -79,23 +214,78 @@ function renderCadPrintNode(node, cadContext = {}) {
       );
     }
 
-    case 'bv':
+    case 'bv': {
+      const isFlanged = isNodeFlanged(node);
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="bv">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="bv" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1="-20" y1="0" x2="-17" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="17" y1="0" x2="20" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="-17" y1="-10" x2="-17" y2="10" stroke="#000000" strokeWidth="1.35" />
-            <line x1="17" y1="-10" x2="17" y2="10" stroke="#000000" strokeWidth="1.35" />
-            <polygon points="-15,-9 0,0 -15,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <polygon points="15,-9 0,0 15,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <circle cx="0" cy="0" r="3.8" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={20} bodyHalfW={13} flangeX={16.5} halfHeight={9.5} />
+            <polygon points="-13,-9 0,0 -13,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="13,-9 0,0 13,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <circle cx="0" cy="0" r="3.6" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
           </g>
           <text x="0" y="-14" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
             {`${size} BV`}
           </text>
         </g>
       );
+    }
+
+    case 'check_valve': {
+      const isFlanged = isNodeFlanged(node);
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="check_valve" data-flanged={isFlanged ? 'true' : 'false'}>
+          <g transform={rotTransform}>
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={22} bodyHalfW={12} flangeX={16} halfHeight={10} />
+            <line x1="-12" y1="-9" x2="-12" y2="9" stroke="#000000" strokeWidth="1.2" />
+            <line x1="12" y1="-9" x2="12" y2="9" stroke="#000000" strokeWidth="1.2" />
+            <circle cx="-10" cy="-7" r="2" fill="#FFFFFF" stroke="#000000" strokeWidth="1.1" />
+            <line x1="-8.4" y1="-5.8" x2="12" y2="9" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-7" y1="-14" x2="6" y2="-14" stroke="#000000" strokeWidth="1.05" />
+            <polygon points="8.5,-14 4,-16.4 4,-11.6" fill="#000000" />
+          </g>
+          <text x="0" y="21" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} CV`}
+          </text>
+        </g>
+      );
+    }
+
+    case 'globe_valve': {
+      const isFlanged = isNodeFlanged(node);
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="globe_valve" data-flanged={isFlanged ? 'true' : 'false'}>
+          <g transform={rotTransform}>
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={20} bodyHalfW={13} flangeX={16.5} halfHeight={9.5} />
+            <polygon points="-13,-9 0,0 -13,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="13,-9 0,0 13,9" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <circle cx="0" cy="0" r="3.8" fill="#000000" />
+          </g>
+          <text x="0" y="-14" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} GV`}
+          </text>
+        </g>
+      );
+    }
+
+    case 'butterfly_valve': {
+      const isFlanged = isNodeFlanged(node);
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="butterfly_valve" data-flanged={isFlanged ? 'true' : 'false'}>
+          <g transform={rotTransform}>
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={20} bodyHalfW={12} flangeX={16} halfHeight={10} />
+            <line x1="-12" y1="-9" x2="-12" y2="9" stroke="#000000" strokeWidth="1.2" />
+            <line x1="12" y1="-9" x2="12" y2="9" stroke="#000000" strokeWidth="1.2" />
+            <line x1="-12" y1="9" x2="12" y2="-9" stroke="#000000" strokeWidth="2.8" strokeLinecap="butt" />
+            <circle cx="0" cy="0" r="3.6" fill="#000000" />
+            <line x1="-2.2" y1="1.65" x2="2.2" y2="-1.65" stroke="#FFFFFF" strokeWidth="0.9" />
+          </g>
+          <text x="0" y="-14" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
+            {`${size} BFV`}
+          </text>
+        </g>
+      );
+    }
 
     case 'ij':
       return (
@@ -112,17 +302,15 @@ function renderCadPrintNode(node, cadContext = {}) {
         </g>
       );
 
-    case 'fs':
+    case 'fs': {
+      const isFlanged = isNodeFlanged(node);
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="fs">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="fs" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="-20" y1="-10" x2="-20" y2="10" stroke="#000000" strokeWidth="1.35" />
-            <line x1="20" y1="-10" x2="20" y2="10" stroke="#000000" strokeWidth="1.35" />
-            <polygon points="0,-14 14,0 0,14 -14,0" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
-            <line x1="0" y1="-13" x2="0" y2="13" stroke="#000000" strokeWidth="0.95" strokeDasharray="2.5 2" />
-            <line x1="0" y1="14" x2="0" y2="21" stroke="#000000" strokeWidth="1.1" />
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={22} bodyHalfW={13} flangeX={17} halfHeight={11} />
+            <polygon points="0,-13 13,0 0,13 -13,0" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <line x1="0" y1="-12" x2="0" y2="12" stroke="#000000" strokeWidth="0.95" strokeDasharray="2.5 2" />
+            <line x1="0" y1="13" x2="0" y2="21" stroke="#000000" strokeWidth="1.1" />
             <line x1="-4" y1="21" x2="4" y2="21" stroke="#000000" strokeWidth="1.1" />
           </g>
           <text x="0" y="-18" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
@@ -130,24 +318,24 @@ function renderCadPrintNode(node, cadContext = {}) {
           </text>
         </g>
       );
+    }
 
-    case 'dgf':
+    case 'dgf': {
+      const isFlanged = isNodeFlanged(node);
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="dgf">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="dgf" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="14" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" strokeWidth="1.35" />
-            <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" strokeWidth="1.35" />
-            <rect x="-13" y="-17" width="26" height="34" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
-            <line x1="-5" y1="-14" x2="-5" y2="14" stroke="#000000" strokeWidth="0.9" strokeDasharray="3 2" />
-            <line x1="5" y1="-14" x2="5" y2="14" stroke="#000000" strokeWidth="0.9" strokeDasharray="3 2" />
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={22} bodyHalfW={12} flangeX={16} halfHeight={11} />
+            <rect x="-12" y="-17" width="24" height="34" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <line x1="-4.5" y1="-14" x2="-4.5" y2="14" stroke="#000000" strokeWidth="0.9" strokeDasharray="3 2" />
+            <line x1="4.5" y1="-14" x2="4.5" y2="14" stroke="#000000" strokeWidth="0.9" strokeDasharray="3 2" />
           </g>
           <text x="0" y="-21" textAnchor="middle" fontFamily={CAD_FONT} fontSize="9" fontWeight="500" fill="#000000">
             {`${size} DGF`}
           </text>
         </g>
       );
+    }
 
     case 'reducer':
       return (
@@ -174,20 +362,24 @@ function renderCadPrintNode(node, cadContext = {}) {
     case 'ssv': {
       const hasTop = connectedPorts.has('sensingTop');
       const hasBottom = connectedPorts.has('sensingBottom');
-      const withFlange = node.withFlange !== false;
+      const isFlanged = isNodeFlanged(node);
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="ssv">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="ssv" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1="-18" y1="0" x2="-15" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="15" y1="0" x2="18" y2="0" stroke="#000000" strokeWidth="1.25" />
-            {withFlange && (
-              <line x1="-16" y1="-10" x2="-16" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <FlangeEnds
+              mode="cad-print"
+              flanged={isFlanged}
+              portSpan={18}
+              bodyHalfW={12}
+              flangeX={15.5}
+              halfHeight={9}
+              showRight={!isPairedSsv}
+            />
+            {isPairedSsv && (
+              <line x1="12" y1="0" x2="18" y2="0" stroke="#000000" strokeWidth="1.25" />
             )}
-            {withFlange && !isPairedSsv && (
-              <line x1="16" y1="-10" x2="16" y2="10" stroke="#000000" strokeWidth="1.35" />
-            )}
-            <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <polygon points="14,-8.5 0,0 14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="-12,-8.5 0,0 -12,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="12,-8.5 0,0 12,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
             <line x1="0" y1="0" x2="0" y2="-28" stroke="#000000" strokeWidth="1.1" />
             <line x1="-4" y1="-10" x2="4" y2="-13" stroke="#000000" strokeWidth="0.95" />
             <line x1="-4" y1="-14.5" x2="4" y2="-17.5" stroke="#000000" strokeWidth="0.95" />
@@ -208,21 +400,25 @@ function renderCadPrintNode(node, cadContext = {}) {
     case 'reg': {
       const hasTop = connectedPorts.has('sensingTop');
       const hasBottom = connectedPorts.has('sensingBottom');
-      const withFlange = node.withFlange !== false;
+      const isFlanged = isNodeFlanged(node);
       const midX = pairedSsv ? ((pairedSsv.x - node.x) / 2).toFixed(1) : '0';
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="reg">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="reg" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1="-22" y1="0" x2="-17" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="17" y1="0" x2="22" y2="0" stroke="#000000" strokeWidth="1.25" />
-            {withFlange && !pairedSsv && (
-              <line x1="-18" y1="-10" x2="-18" y2="10" stroke="#000000" strokeWidth="1.35" />
+            <FlangeEnds
+              mode="cad-print"
+              flanged={isFlanged}
+              portSpan={22}
+              bodyHalfW={14}
+              flangeX={18}
+              halfHeight={9}
+              showLeft={!pairedSsv}
+            />
+            {pairedSsv && (
+              <line x1="-22" y1="0" x2="-14" y2="0" stroke="#000000" strokeWidth="1.25" />
             )}
-            {withFlange && (
-              <line x1="18" y1="-10" x2="18" y2="10" stroke="#000000" strokeWidth="1.35" />
-            )}
-            <polygon points="-16,-8.5 0,0 -16,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <polygon points="16,-8.5 0,0 16,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="-14,-8.5 0,0 -14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="14,-8.5 0,0 14,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
             <line x1="0" y1="0" x2="0" y2="-18" stroke="#000000" strokeWidth="1.1" />
             <path d="M -11 -18 A 11 11 0 0 1 11 -18 Z" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
             {hasTop && <line x1="0" y1="-29" x2="0" y2="-37" stroke="#000000" strokeWidth="0.9" />}
@@ -249,41 +445,34 @@ function renderCadPrintNode(node, cadContext = {}) {
     case 'reg_ssv': {
       const hasTop = connectedPorts.has('sensingTop');
       const hasBottom = connectedPorts.has('sensingBottom');
-      const withFlange = node.withFlange !== false;
+      const isFlanged = isNodeFlanged(node);
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="reg_ssv">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="reg_ssv" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1="-34" y1="0" x2="-30" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="30" y1="0" x2="34" y2="0" stroke="#000000" strokeWidth="1.25" />
-            {withFlange && (
-              <>
-                <line x1="-31" y1="-10" x2="-31" y2="10" stroke="#000000" strokeWidth="1.35" />
-                <line x1="31" y1="-10" x2="31" y2="10" stroke="#000000" strokeWidth="1.35" />
-              </>
-            )}
-            <polygon points="-29,-8.5 -15,0 -29,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <polygon points="-1,-8.5 -15,0 -1,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <line x1="-15" y1="0" x2="-15" y2="-28" stroke="#000000" strokeWidth="1.1" />
-            <line x1="-19" y1="-10" x2="-11" y2="-13" stroke="#000000" strokeWidth="0.95" />
-            <line x1="-19" y1="-14.5" x2="-11" y2="-17.5" stroke="#000000" strokeWidth="0.95" />
-            <line x1="-19" y1="-19" x2="-11" y2="-22" stroke="#000000" strokeWidth="0.95" />
-            <rect x="-23" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.1" />
-            <polygon points="1,-8.5 15,0 1,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <polygon points="29,-8.5 15,0 29,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
-            <line x1="15" y1="0" x2="15" y2="-18" stroke="#000000" strokeWidth="1.1" />
-            <path d="M 4 -18 A 11 11 0 0 1 26 -18 Z" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={34} bodyHalfW={27} flangeX={30.5} halfHeight={9.5} />
+            <polygon points="-27,-8.5 -14,0 -27,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="-1,-8.5 -14,0 -1,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <line x1="-14" y1="0" x2="-14" y2="-28" stroke="#000000" strokeWidth="1.1" />
+            <line x1="-18" y1="-10" x2="-10" y2="-13" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-18" y1="-14.5" x2="-10" y2="-17.5" stroke="#000000" strokeWidth="0.95" />
+            <line x1="-18" y1="-19" x2="-10" y2="-22" stroke="#000000" strokeWidth="0.95" />
+            <rect x="-22" y="-33" width="16" height="5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.1" />
+            <polygon points="1,-8.5 14,0 1,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <polygon points="27,-8.5 14,0 27,8.5" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" strokeLinejoin="miter" />
+            <line x1="14" y1="0" x2="14" y2="-18" stroke="#000000" strokeWidth="1.1" />
+            <path d="M 3 -18 A 11 11 0 0 1 25 -18 Z" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
             {hasTop && (
               <>
-                <line x1="-15" y1="-33" x2="-15" y2="-42" stroke="#000000" strokeWidth="0.9" />
-                <line x1="15" y1="-29" x2="15" y2="-42" stroke="#000000" strokeWidth="0.9" />
-                <line x1="-15" y1="-42" x2="15" y2="-42" stroke="#000000" strokeWidth="0.9" />
+                <line x1="-14" y1="-33" x2="-14" y2="-42" stroke="#000000" strokeWidth="0.9" />
+                <line x1="14" y1="-29" x2="14" y2="-42" stroke="#000000" strokeWidth="0.9" />
+                <line x1="-14" y1="-42" x2="14" y2="-42" stroke="#000000" strokeWidth="0.9" />
               </>
             )}
             {hasBottom && (
               <>
-                <line x1="-15" y1="0" x2="-15" y2="16" stroke="#000000" strokeWidth="0.9" />
-                <line x1="15" y1="0" x2="15" y2="16" stroke="#000000" strokeWidth="0.9" />
-                <line x1="-15" y1="16" x2="15" y2="16" stroke="#000000" strokeWidth="0.9" />
+                <line x1="-14" y1="0" x2="-14" y2="16" stroke="#000000" strokeWidth="0.9" />
+                <line x1="14" y1="0" x2="14" y2="16" stroke="#000000" strokeWidth="0.9" />
+                <line x1="-14" y1="16" x2="14" y2="16" stroke="#000000" strokeWidth="0.9" />
               </>
             )}
           </g>
@@ -335,17 +524,16 @@ function renderCadPrintNode(node, cadContext = {}) {
         </g>
       );
 
-    case 'tm': {
+    case 'tm':
+    case 'meter': {
       const portSpan = (Number(node.nominalSize) || 4) < 4 ? 22 : 26;
-      const gSize = node.gSize || 'G-250';
+      const gSize = node.gSize || node.rating || 'G-250';
+      const isFlanged = isNodeFlanged(node);
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="tm">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="tm" data-flanged={isFlanged ? 'true' : 'false'}>
           <g transform={rotTransform}>
-            <line x1={-portSpan} y1="0" x2="-18" y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="18" y1="0" x2={portSpan} y2="0" stroke="#000000" strokeWidth="1.25" />
-            <line x1="-18" y1="-11" x2="-18" y2="11" stroke="#000000" strokeWidth="1.35" />
-            <line x1="18" y1="-11" x2="18" y2="11" stroke="#000000" strokeWidth="1.35" />
-            <rect x="-15" y="-13" width="30" height="26" rx="2" fill="#FFFFFF" stroke="#000000" strokeWidth="1.15" />
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={portSpan} bodyHalfW={13} flangeX={17} halfHeight={12} />
+            <rect x="-13" y="-13" width="26" height="26" fill="#FFFFFF" stroke="#000000" strokeWidth="1.2" />
             <path
               d="M 0 -9.5 C 4.5 -9.5, 4.5 -2, 0 0 C -4.5 2, -4.5 9.5, 0 9.5 C 4.5 9.5, 4.5 2, 0 0 C -4.5 -2, -4.5 -9.5, 0 -9.5 Z"
               fill="none"
@@ -359,6 +547,50 @@ function renderCadPrintNode(node, cadContext = {}) {
           </text>
           <text x="0" y="35" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
             Turbine Meter
+          </text>
+        </g>
+      );
+    }
+
+    case 'diaphragm_meter': {
+      const gSize = node.gSize || node.rating || 'G-10';
+      const isFlanged = isNodeFlanged(node);
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="diaphragm_meter" data-flanged={isFlanged ? 'true' : 'false'}>
+          <g transform={rotTransform}>
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={24} bodyHalfW={13} flangeX={17} halfHeight={12} />
+            <rect x="-13" y="-13" width="26" height="26" fill="#FFFFFF" stroke="#000000" strokeWidth="1.2" />
+            <text x="0" y="5" textAnchor="middle" fontFamily={CAD_FONT} fontSize="14" fontWeight="600" fill="#000000">
+              D
+            </text>
+          </g>
+          <text x="0" y="25" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            {`${size} ${gSize}`}
+          </text>
+          <text x="0" y="35" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            Diaphragm Meter
+          </text>
+        </g>
+      );
+    }
+
+    case 'rotary_meter': {
+      const gSize = node.gSize || node.rating || 'G-40';
+      const isFlanged = isNodeFlanged(node);
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="rotary_meter" data-flanged={isFlanged ? 'true' : 'false'}>
+          <g transform={rotTransform}>
+            <FlangeEnds mode="cad-print" flanged={isFlanged} portSpan={24} bodyHalfW={13} flangeX={17} halfHeight={12} />
+            <rect x="-13" y="-13" width="26" height="26" fill="#FFFFFF" stroke="#000000" strokeWidth="1.2" />
+            <text x="0" y="5" textAnchor="middle" fontFamily={CAD_FONT} fontSize="14" fontWeight="600" fill="#000000">
+              R
+            </text>
+          </g>
+          <text x="0" y="25" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            {`${size} ${gSize}`}
+          </text>
+          <text x="0" y="35" textAnchor="middle" fontFamily={CAD_FONT} fontSize="8.5" fontWeight="500" fill="#000000">
+            Rotary Meter
           </text>
         </g>
       );
@@ -403,39 +635,32 @@ function renderCadPrintNode(node, cadContext = {}) {
         </g>
       );
 
-    case 'tee': {
-      const dirs = {
-        left: [-16, 0],
-        right: [16, 0],
-        top: [0, -16],
-        bottom: [0, 16],
-      };
-      const arms =
-        connectedPorts.size === 0
-          ? [['default', -16, 0, 16, 0]]
-          : Array.from(connectedPorts)
-              .filter((pid) => dirs[pid])
-              .map((pid) => [pid, 0, 0, dirs[pid][0], dirs[pid][1]]);
+    case 'elbow':
       return (
-        <g transform={tx} data-render-mode="cad-print" data-cad-type="tee">
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="elbow">
           <g transform={rotTransform}>
-            {arms.map(([k, x1, y1, x2, y2]) => (
-              <line
-                key={k}
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
-                stroke="#000000"
-                strokeWidth="1.25"
-                strokeLinecap="square"
-              />
-            ))}
-            {connectedPorts.size >= 3 && <circle cx="0" cy="0" r="2.4" fill="#000000" />}
+            <path
+              d="M -16 0 L 0 0 L 0 16"
+              fill="none"
+              stroke="#000000"
+              strokeWidth="1.4"
+              strokeLinejoin="miter"
+              strokeLinecap="square"
+            />
           </g>
         </g>
       );
-    }
+
+    case 'tee':
+      return (
+        <g transform={tx} data-render-mode="cad-print" data-cad-type="tee">
+          <g transform={rotTransform}>
+            <line x1="-16" y1="0" x2="16" y2="0" stroke="#000000" strokeWidth="1.4" strokeLinecap="square" />
+            <line x1="0" y1="0" x2="0" y2="16" stroke="#000000" strokeWidth="1.4" strokeLinecap="square" />
+            <circle cx="0" cy="0" r="2.4" fill="#000000" />
+          </g>
+        </g>
+      );
 
     default:
       return (
@@ -469,6 +694,7 @@ export default function PidNodeSvg({
   bomHighlighted = false,
   snappedPortKey = null,
   validationTone = null, // 'error' | 'warning' | null
+  simMode = 'edit',
   playing,
   isDark = false,
   onPointerDown,
@@ -494,6 +720,7 @@ export default function PidNodeSvg({
     tripped: false,
   };
 
+  const isSimulating = simMode === 'running' || Boolean(playing);
   const hasFlow = playing && st.flowStd > 0;
   const rotation = Number(node.rotation) || 0;
   const rotTransform = rotation ? `rotate(${rotation})` : undefined;
@@ -656,7 +883,7 @@ export default function PidNodeSvg({
           const isSnapped = snappedPortKey === portKey;
           const isPortHover = hoveredPortId === port.id;
           const isSensingPort = port.kind === 'sensing';
-          const isSmallFitting = node.type === 'tee';
+          const isSmallFitting = node.type === 'tee' || node.type === 'elbow';
           const baseR = isSensingPort ? 3.8 : isSmallFitting ? 3.5 : 4.5;
           const r = isSnapped ? 6 : isPortHover ? baseR + 1.5 : baseR;
           const hitR = isSmallFitting ? 6.5 : 8.5;
@@ -682,6 +909,11 @@ export default function PidNodeSvg({
               <title>
                 {isSensingPort
                   ? `${port.id === 'sensingTop' ? 'Top' : 'Bottom'} Sensing Port (Impulse Line)`
+                  : node.type === 'pg' ||
+                    node.type === 'rv' ||
+                    node.type === 'purging_point' ||
+                    node.type === 'offtake_point'
+                  ? 'Drag onto any pipeline to mount'
                   : 'Drag from port to wire pipe'}
               </title>
               <circle cx="0" cy="0" r={hitR} fill="transparent" />
@@ -882,55 +1114,116 @@ export default function PidNodeSvg({
 
     case 'bv': {
       const isOpen = node.isOpen !== false;
+      const isFlanged = isNodeFlanged(node);
       const accent = !isOpen
-        ? palette.closedStroke
+        ? '#DC2626'
         : node.zone === 'inlet'
         ? palette.inletStroke
         : palette.regStroke;
+      const bodyFill = !isOpen
+        ? isDark
+          ? '#2A1215'
+          : '#FFF5F5'
+        : palette.surface;
+      const boreHoleFill = isDark ? '#0F172A' : '#FFFFFF';
+      const boreLineStroke = isOpen ? '#059669' : '#DC2626';
+      const handleStemStroke = isDark ? '#E2E8F0' : '#1E293B';
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={20}
+              bodyHalfW={14}
+              flangeX={17.5}
+              halfHeight={11.5}
+              stubStroke={accent}
+              isDark={isDark}
+            />
             <polygon
-              points="-18,-12 0,0 -18,12"
-              fill={palette.surface}
+              points="-14,-11 0,0 -14,11"
+              fill={bodyFill}
               stroke={accent}
               strokeWidth="2"
             />
             <polygon
-              points="18,-12 0,0 18,12"
-              fill={palette.surface}
+              points="14,-11 0,0 14,11"
+              fill={bodyFill}
               stroke={accent}
               strokeWidth="2"
             />
-            <circle cx="0" cy="0" r="4.5" fill={accent} />
-            <line
-              x1="0"
-              y1="-14"
-              x2="0"
-              y2="-5"
-              stroke={palette.ink}
-              strokeWidth="2"
+            {/* Prominent hollow white center bore distinguishing Ball Valve */}
+            <circle
+              cx="0"
+              cy="0"
+              r="7"
+              fill={boreHoleFill}
+              stroke={accent}
+              strokeWidth="1.8"
             />
+            {/* Flow-bore passage indicator: horizontal green (OPEN) vs vertical red (CLOSED) */}
             {isOpen ? (
               <line
-                x1="-12"
-                y1="-14"
-                x2="12"
-                y2="-14"
-                stroke={palette.ink}
-                strokeWidth="3"
+                x1="-4.5"
+                y1="0"
+                x2="4.5"
+                y2="0"
+                stroke={boreLineStroke}
+                strokeWidth="2.2"
                 strokeLinecap="round"
               />
             ) : (
               <line
                 x1="0"
-                y1="-22"
+                y1="-4.5"
                 x2="0"
-                y2="-6"
-                stroke={palette.errStroke}
-                strokeWidth="3"
+                y2="4.5"
+                stroke={boreLineStroke}
+                strokeWidth="2.2"
                 strokeLinecap="round"
               />
+            )}
+            {/* Compact quarter-turn L-shaped lever handle */}
+            {isOpen ? (
+              <>
+                <path
+                  d="M 0 -7 L 0 -14 L 12 -14"
+                  fill="none"
+                  stroke={handleStemStroke}
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <line
+                  x1="6.5"
+                  y1="-14"
+                  x2="12.5"
+                  y2="-14"
+                  stroke="#059669"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                />
+              </>
+            ) : (
+              <>
+                <path
+                  d="M 0 -7 L 0 -13 L 5.5 -21"
+                  fill="none"
+                  stroke="#DC2626"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <line
+                  x1="2.5"
+                  y1="-16.6"
+                  x2="5.8"
+                  y2="-21.4"
+                  stroke="#DC2626"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                />
+              </>
             )}
           </g>
           <text
@@ -949,32 +1242,419 @@ export default function PidNodeSvg({
       );
     }
 
-    case 'fs':
+    case 'check_valve': {
+      const isBlocked = Boolean(st.reverseBlocked);
+      const isAutoOpen = isSimulating && !isBlocked && (st.flowStd > 0 || st.flowLine > 0);
+      const checkState = isBlocked ? 'blocked' : isAutoOpen ? 'auto-open' : 'sealed';
+      const isFlanged = isNodeFlanged(node);
+      const strokeCol = isBlocked
+        ? '#DC2626'
+        : isAutoOpen
+        ? isDark
+          ? '#34D399'
+          : '#059669'
+        : isDark
+        ? '#94A3B8'
+        : '#64748B';
+      const arrowCol = isBlocked ? '#D97706' : strokeCol;
+      const fillBg = isBlocked
+        ? isDark
+          ? '#450A0A'
+          : '#FEF2F2'
+        : isAutoOpen
+        ? isDark
+          ? '#064E3B'
+          : '#ECFDF5'
+        : palette.surface;
+      return (
+        <g {...commonProps} data-check-state={checkState}>
+          <g transform={rotTransform}>
+            <rect
+              x="-14"
+              y="-12"
+              width="28"
+              height="24"
+              rx="3"
+              fill={fillBg}
+              opacity="0.7"
+              className="valve-mech-transition"
+            />
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={22}
+              bodyHalfW={14}
+              flangeX={18}
+              halfHeight={11.5}
+              stubStroke={strokeCol}
+              isDark={isDark}
+            />
+            <line x1="-14" y1="-11" x2="-14" y2="11" stroke={strokeCol} strokeWidth="2.2" className="valve-mech-transition" />
+            <line x1="14" y1="-11" x2="14" y2="11" stroke={strokeCol} strokeWidth="2.2" className="valve-mech-transition" />
+            {/* Faint closed seat reference line when hinged disc swings open on forward flow */}
+            {isAutoOpen && (
+              <line
+                x1="-10"
+                y1="-7.7"
+                x2="13.5"
+                y2="10.5"
+                stroke={strokeCol}
+                strokeWidth="1.1"
+                strokeDasharray="2 2"
+                opacity="0.35"
+              />
+            )}
+            {/* Hinged swing-disc: swings UPWARD open on forward flow, seats closed diagonally on no-flow / backflow */}
+            <g
+              className="valve-mech-transition"
+              data-disc-open={isAutoOpen ? 'true' : 'false'}
+              style={{
+                transformOrigin: '-11px -8.5px',
+                transform: isAutoOpen ? 'rotate(-34deg)' : 'rotate(0deg)',
+              }}
+            >
+              <line
+                x1="-11"
+                y1="-8.5"
+                x2="13.5"
+                y2="10.5"
+                stroke={strokeCol}
+                strokeWidth={isBlocked ? '2.8' : '2.3'}
+                strokeLinecap="round"
+              />
+              {isBlocked && (
+                <circle cx="13" cy="10" r="2.2" fill="#DC2626" />
+              )}
+            </g>
+            {/* Top-left hinge pin */}
+            <circle
+              cx="-11"
+              cy="-8.5"
+              r="2.7"
+              fill={palette.surface}
+              stroke={strokeCol}
+              strokeWidth="1.8"
+            />
+            {/* Top permitted flow direction arrow */}
+            <line x1="-9" y1="-17" x2="7" y2="-17" stroke={arrowCol} strokeWidth="1.7" strokeLinecap="round" />
+            <polygon points="10.5,-17 5.5,-20 5.5,-14" fill={arrowCol} />
+          </g>
+          {isBlocked && (
+            <g data-check-badge="blocked">
+              <rect
+                x="-28"
+                y="-38"
+                width="56"
+                height="14"
+                rx="7"
+                fill="#DC2626"
+                stroke="#D97706"
+                strokeWidth="0.9"
+              />
+              <text
+                x="0"
+                y="-28.5"
+                textAnchor="middle"
+                fontFamily="JetBrains Mono"
+                fontSize="8"
+                fontWeight="700"
+                fill="#FFFFFF"
+              >
+                BLOCKED
+              </text>
+            </g>
+          )}
+          <text
+            x="0"
+            y="28"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={isBlocked ? '#DC2626' : isAutoOpen ? '#059669' : palette.inkMuted}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(48, 48, -2)}
+        </g>
+      );
+    }
+
+    case 'globe_valve': {
+      const isOpen = node.isOpen !== false;
+      const isFlanged = isNodeFlanged(node);
+      const strokeCol = isOpen
+        ? isDark
+          ? '#34D399'
+          : '#059669'
+        : '#DC2626';
+      const bodyFill = isOpen
+        ? isDark
+          ? '#064E3B'
+          : '#D1FAE5'
+        : isDark
+        ? '#450A0A'
+        : '#FEE2E2';
+      const plugFill = isOpen ? '#059669' : '#DC2626';
+      const handwheelCol = isOpen
+        ? isDark
+          ? '#34D399'
+          : '#047857'
+        : isDark
+        ? '#F87171'
+        : '#B91C1C';
+      return (
+        <g {...commonProps} data-globe-state={isOpen ? 'open' : 'closed'}>
+          <g transform={rotTransform}>
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={20}
+              bodyHalfW={14}
+              flangeX={17.5}
+              halfHeight={11}
+              stubStroke={strokeCol}
+              isDark={isDark}
+            />
+            <polygon
+              points="-14,-10 0,0 -14,10"
+              fill={bodyFill}
+              stroke={strokeCol}
+              strokeWidth="2"
+              className="valve-mech-transition"
+            />
+            <polygon
+              points="14,-10 0,0 14,10"
+              fill={bodyFill}
+              stroke={strokeCol}
+              strokeWidth="2"
+              className="valve-mech-transition"
+            />
+            {/* Stationary bonnet neck connecting center globe plug to rising stem */}
+            <line
+              x1="0"
+              y1="-6.5"
+              x2="0"
+              y2="-11"
+              stroke={handwheelCol}
+              strokeWidth="2.2"
+              className="valve-mech-transition"
+            />
+            {/* Physical rising stem + horizontal T-bar handwheel: UP (0px) when OPEN, DOWN (+6px) when CLOSED */}
+            <g
+              className="valve-mech-transition"
+              data-stem-position={isOpen ? 'raised' : 'lowered'}
+              style={{
+                transform: isOpen ? 'translateY(0px)' : 'translateY(6px)',
+              }}
+            >
+              <line
+                x1="0"
+                y1="-10"
+                x2="0"
+                y2="-21"
+                stroke={handwheelCol}
+                strokeWidth="2.2"
+              />
+              <line
+                x1="-3.5"
+                y1="-15"
+                x2="3.5"
+                y2="-15"
+                stroke={handwheelCol}
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+              <path
+                d="M -10.5 -21 H 10.5"
+                fill="none"
+                stroke={handwheelCol}
+                strokeWidth="2.6"
+                strokeLinecap="round"
+              />
+              <circle cx="-10.5" cy="-21" r="1.9" fill={handwheelCol} />
+              <circle cx="10.5" cy="-21" r="1.9" fill={handwheelCol} />
+            </g>
+            {/* Prominent solid filled center globe plug with crisp white pass-through (—) or stop (✕) indicator */}
+            <circle
+              cx="0"
+              cy="0"
+              r="6.5"
+              fill={plugFill}
+              className="valve-mech-transition"
+            />
+            {isOpen ? (
+              <line
+                x1="-3.4"
+                y1="0"
+                x2="3.4"
+                y2="0"
+                stroke="#FFFFFF"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+            ) : (
+              <path
+                d="M -2.7 -2.7 L 2.7 2.7 M 2.7 -2.7 L -2.7 2.7"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+            )}
+          </g>
+          {/* Compact status pill during Simulation Mode */}
+          {isSimulating &&
+            (isOpen ? (
+              <g data-globe-badge="open">
+                <rect
+                  x="-21"
+                  y="-39"
+                  width="42"
+                  height="13"
+                  rx="6.5"
+                  fill={isDark ? '#064E3B' : '#ECFDF5'}
+                  stroke="#059669"
+                  strokeWidth="0.9"
+                />
+                <circle cx="-13" cy="-32.5" r="2.2" fill="#059669" />
+                <text
+                  x="3"
+                  y="-29.8"
+                  textAnchor="middle"
+                  fontFamily="JetBrains Mono"
+                  fontSize="7.5"
+                  fontWeight="700"
+                  fill={isDark ? '#6EE7B7' : '#047857'}
+                >
+                  OPEN
+                </text>
+              </g>
+            ) : (
+              <g data-globe-badge="closed">
+                <rect
+                  x="-23"
+                  y="-39"
+                  width="46"
+                  height="13.5"
+                  rx="6.75"
+                  fill="#DC2626"
+                />
+                <text
+                  x="0"
+                  y="-29.6"
+                  textAnchor="middle"
+                  fontFamily="JetBrains Mono"
+                  fontSize="7.5"
+                  fontWeight="700"
+                  fill="#FFFFFF"
+                >
+                  CLOSED
+                </text>
+              </g>
+            ))}
+          <text
+            x="0"
+            y="26"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={isOpen ? '#059669' : '#DC2626'}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(46, 50, -4)}
+        </g>
+      );
+    }
+
+    case 'butterfly_valve': {
+      const isOpen = node.isOpen !== false;
+      const isFlanged = isNodeFlanged(node);
+      const strokeCol = !isOpen
+        ? palette.errStroke
+        : st.zoneSolved === 'inlet' && st.pressurized
+        ? palette.inletStroke
+        : palette.regStroke;
+      const fillCol = !isOpen
+        ? palette.errBg
+        : st.zoneSolved === 'inlet' && st.pressurized
+        ? palette.inletBg
+        : palette.regBg;
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
-            {/* Left & right flanges */}
-            <line x1="-22" y1="-12" x2="-22" y2="12" stroke={palette.strokeNeutral} strokeWidth="2" />
-            <line x1="22" y1="-12" x2="22" y2="12" stroke={palette.strokeNeutral} strokeWidth="2" />
+            <rect x="-13" y="-12" width="26" height="24" rx="3" fill={fillCol} opacity="0.55" />
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={20}
+              bodyHalfW={13}
+              flangeX={17}
+              halfHeight={11.5}
+              stubStroke={strokeCol}
+              isDark={isDark}
+            />
+            <line x1="-13" y1="-11" x2="-13" y2="11" stroke={strokeCol} strokeWidth="2" />
+            <line x1="13" y1="-11" x2="13" y2="11" stroke={strokeCol} strokeWidth="2" />
+            {/* Bold throttle disc: diagonal when OPEN, vertical block when CLOSED */}
+            {isOpen ? (
+              <line x1="-12" y1="10" x2="12" y2="-10" stroke={strokeCol} strokeWidth="3.2" strokeLinecap="round" />
+            ) : (
+              <line x1="0" y1="-11" x2="0" y2="11" stroke={strokeCol} strokeWidth="3.6" strokeLinecap="round" />
+            )}
+            <circle cx="0" cy="0" r="4.2" fill={strokeCol} stroke={palette.surface} strokeWidth="1.2" />
+            {/* Quarter-turn lever indicator */}
+            <line x1="0" y1="-11" x2="0" y2="-17" stroke={strokeCol} strokeWidth="1.8" />
+            <line x1="0" y1="-17" x2={isOpen ? '10' : '-8'} y2="-17" stroke={strokeCol} strokeWidth="2.6" strokeLinecap="round" />
+          </g>
+          <text
+            x="0"
+            y="27"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="10"
+            fontWeight="600"
+            fill={isOpen ? palette.inkMuted : palette.errStroke}
+          >
+            {node.label}
+          </text>
+          {renderSelectionOverlay(46, 46, -2)}
+        </g>
+      );
+    }
+
+    case 'fs': {
+      const isFlanged = isNodeFlanged(node);
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={22}
+              bodyHalfW={15}
+              flangeX={18.5}
+              halfHeight={12}
+              stubStroke={palette.strokeNeutral}
+              isDark={isDark}
+            />
             {/* Separator diamond vessel */}
             <polygon
-              points="0,-20 18,0 0,20 -18,0"
+              points="0,-18 15,0 0,18 -15,0"
               fill={palette.surface}
               stroke={palette.strokeNeutral}
               strokeWidth="2"
             />
             <line
               x1="0"
-              y1="-18"
+              y1="-16"
               x2="0"
-              y2="18"
+              y2="16"
               stroke={palette.inletStroke}
               strokeWidth="1.5"
               strokeDasharray="3 2"
             />
             {/* Bottom drain stub */}
-            <line x1="0" y1="20" x2="0" y2="26" stroke={palette.strokeNeutral} strokeWidth="1.75" />
-            <line x1="-5" y1="26" x2="5" y2="26" stroke={palette.strokeNeutral} strokeWidth="1.75" />
+            <line x1="0" y1="18" x2="0" y2="25" stroke={palette.strokeNeutral} strokeWidth="1.75" />
+            <line x1="-5" y1="25" x2="5" y2="25" stroke={palette.strokeNeutral} strokeWidth="1.75" />
           </g>
           <text
             x="0"
@@ -990,35 +1670,46 @@ export default function PidNodeSvg({
           {renderSelectionOverlay(48, 52)}
         </g>
       );
+    }
 
-    case 'dgf':
+    case 'dgf': {
+      const isFlanged = isNodeFlanged(node);
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={22}
+              bodyHalfW={15}
+              flangeX={18.5}
+              halfHeight={12}
+              stubStroke={palette.strokeNeutral}
+              isDark={isDark}
+            />
             <rect
-              x="-22"
-              y="-34"
-              width="44"
-              height="68"
+              x="-15"
+              y="-30"
+              width="30"
+              height="60"
               rx="4"
               fill={palette.surface}
               stroke={palette.strokeNeutral}
               strokeWidth="2"
             />
             <line
-              x1="-16"
-              y1="-16"
-              x2="16"
-              y2="-16"
+              x1="-11"
+              y1="-15"
+              x2="11"
+              y2="-15"
               stroke={palette.inletStroke}
               strokeWidth="1.5"
               strokeDasharray="3 2"
             />
             <line
-              x1="-16"
-              y1="16"
-              x2="16"
-              y2="16"
+              x1="-11"
+              y1="15"
+              x2="11"
+              y2="15"
               stroke={palette.inletStroke}
               strokeWidth="1.5"
               strokeDasharray="3 2"
@@ -1029,7 +1720,7 @@ export default function PidNodeSvg({
             y="4"
             textAnchor="middle"
             fontFamily="JetBrains Mono"
-            fontSize="10"
+            fontSize="9.5"
             fontWeight="600"
             fill={palette.ink}
           >
@@ -1037,7 +1728,7 @@ export default function PidNodeSvg({
           </text>
           <text
             x="0"
-            y="50"
+            y="46"
             textAnchor="middle"
             fontFamily="Inter"
             fontSize="10"
@@ -1046,9 +1737,10 @@ export default function PidNodeSvg({
           >
             {node.label}
           </text>
-          {renderSelectionOverlay(48, 68)}
+          {renderSelectionOverlay(48, 66)}
         </g>
       );
+    }
 
     case 'reducer':
       return (
@@ -1108,24 +1800,27 @@ export default function PidNodeSvg({
 
     case 'ssv': {
       const tripped = st.tripped;
-      const withFlange = node.withFlange !== false;
+      const isFlanged = isNodeFlanged(node);
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
-            {withFlange && (
-              <>
-                <line x1="-17" y1="-13" x2="-17" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="17" y1="-13" x2="17" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
-              </>
-            )}
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={18}
+              bodyHalfW={12}
+              flangeX={15.5}
+              halfHeight={11.5}
+              stubStroke={tripped ? palette.errStroke : palette.ink}
+              isDark={isDark}
+            />
             <polygon
-              points="-16,-12 0,0 -16,12"
+              points="-12,-11 0,0 -12,11"
               fill={palette.surface}
               stroke={tripped ? palette.errStroke : palette.ink}
               strokeWidth="2"
             />
             <polygon
-              points="16,-12 0,0 16,12"
+              points="12,-11 0,0 12,11"
               fill={palette.surface}
               stroke={tripped ? palette.errStroke : palette.ink}
               strokeWidth="2"
@@ -1189,24 +1884,27 @@ export default function PidNodeSvg({
     }
 
     case 'reg': {
-      const withFlange = node.withFlange !== false;
+      const isFlanged = isNodeFlanged(node);
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
-            {withFlange && (
-              <>
-                <line x1="-21" y1="-13" x2="-21" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="21" y1="-13" x2="21" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
-              </>
-            )}
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={22}
+              bodyHalfW={15}
+              flangeX={18.5}
+              halfHeight={11.5}
+              stubStroke={palette.regStroke}
+              isDark={isDark}
+            />
             <polygon
-              points="-20,-12 0,0 -20,12"
+              points="-15,-11 0,0 -15,11"
               fill={palette.surface}
               stroke={palette.regStroke}
               strokeWidth="2"
             />
             <polygon
-              points="20,-12 0,0 20,12"
+              points="15,-11 0,0 15,11"
               fill={palette.surface}
               stroke={palette.regStroke}
               strokeWidth="2"
@@ -1244,35 +1942,38 @@ export default function PidNodeSvg({
 
     case 'reg_ssv': {
       const tripped = Boolean(st.tripped || node.ssvTripped);
-      const withFlange = node.withFlange !== false;
+      const isFlanged = isNodeFlanged(node);
       const ssvStroke = tripped ? palette.errStroke : palette.ink;
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
-            {withFlange && (
-              <>
-                <line x1="-32" y1="-13" x2="-32" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="32" y1="-13" x2="32" y2="13" stroke={palette.strokeNeutral} strokeWidth="2.2" strokeLinecap="round" />
-              </>
-            )}
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={34}
+              bodyHalfW={27}
+              flangeX={30.5}
+              halfHeight={11.5}
+              stubStroke={palette.regStroke}
+              isDark={isDark}
+            />
             <polygon
-              points="-30,-11 -15,0 -30,11"
+              points="-27,-11 -14,0 -27,11"
               fill={palette.surface}
               stroke={ssvStroke}
               strokeWidth="2"
             />
             <polygon
-              points="0,-11 -15,0 0,11"
+              points="-1,-11 -14,0 -1,11"
               fill={palette.surface}
               stroke={ssvStroke}
               strokeWidth="2"
             />
-            <line x1="-15" y1="0" x2="-15" y2="-28" stroke={ssvStroke} strokeWidth="2" />
-            <line x1="-19" y1="-10" x2="-11" y2="-13" stroke={ssvStroke} strokeWidth="1.5" />
-            <line x1="-19" y1="-15" x2="-11" y2="-18" stroke={ssvStroke} strokeWidth="1.5" />
-            <line x1="-19" y1="-20" x2="-11" y2="-23" stroke={ssvStroke} strokeWidth="1.5" />
+            <line x1="-14" y1="0" x2="-14" y2="-28" stroke={ssvStroke} strokeWidth="2" />
+            <line x1="-18" y1="-10" x2="-10" y2="-13" stroke={ssvStroke} strokeWidth="1.5" />
+            <line x1="-18" y1="-15" x2="-10" y2="-18" stroke={ssvStroke} strokeWidth="1.5" />
+            <line x1="-18" y1="-20" x2="-10" y2="-23" stroke={ssvStroke} strokeWidth="1.5" />
             <rect
-              x="-28"
+              x="-27"
               y="-42"
               width="26"
               height="14"
@@ -1282,7 +1983,7 @@ export default function PidNodeSvg({
               strokeWidth="1.5"
             />
             <text
-              x="-15"
+              x="-14"
               y="-32"
               textAnchor="middle"
               fontFamily="JetBrains Mono"
@@ -1293,20 +1994,20 @@ export default function PidNodeSvg({
               SSV
             </text>
             <polygon
-              points="0,-11 15,0 0,11"
+              points="1,-11 14,0 1,11"
               fill={palette.surface}
               stroke={palette.regStroke}
               strokeWidth="2"
             />
             <polygon
-              points="30,-11 15,0 30,11"
+              points="27,-11 14,0 27,11"
               fill={palette.surface}
               stroke={palette.regStroke}
               strokeWidth="2"
             />
-            <line x1="15" y1="0" x2="15" y2="-20" stroke={palette.regStroke} strokeWidth="2" />
+            <line x1="14" y1="0" x2="14" y2="-20" stroke={palette.regStroke} strokeWidth="2" />
             <path
-              d="M 1 -20 C 1 -36, 29 -36, 29 -20 Z"
+              d="M 1 -20 C 1 -36, 27 -36, 27 -20 Z"
               fill={palette.regBg}
               stroke={palette.regStroke}
               strokeWidth="2"
@@ -1401,47 +2102,112 @@ export default function PidNodeSvg({
         </g>
       );
 
-    case 'tee': {
-      const accent = st.pressurized ? palette.regStroke : palette.strokeNeutral;
-      const fillBg = st.pressurized ? palette.regBg : palette.surface;
+    case 'elbow': {
+      const accent = st.pressurized
+        ? st.zoneSolved === 'inlet'
+          ? palette.inletStroke
+          : palette.regStroke
+        : palette.strokeNeutral;
+      const sizeText = node.sizeOption || `${node.nominalSize || 6}"`;
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
-            {/* Sleek minimal 22x22 rounded junction block — clean look, easy to grab */}
-            <rect
-              x="-11"
-              y="-11"
-              width="22"
-              height="22"
-              rx="6"
-              fill={fillBg}
+            {/* Generous transparent hit area for easy drag/select */}
+            <rect x="-18" y="-12" width="32" height="30" rx="6" fill="transparent" />
+            {/* Crisp 90° curved elbow pipe bend from left (-16, 0) to bottom (0, 16) */}
+            <path
+              d="M -16 0 L -5 0 Q 0 0 0 5 L 0 16"
+              fill="none"
               stroke={accent}
-              strokeWidth="2"
+              strokeWidth="4"
+              strokeLinecap="round"
             />
-            <circle
-              cx="0"
-              cy="0"
-              r="3.5"
-              fill={st.pressurized ? palette.regStroke : palette.closedStroke}
-            />
+            {/* Subtle weld tick marks at the 2 ends */}
+            <line x1="-13" y1="-4.5" x2="-13" y2="4.5" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
+            <line x1="-4.5" y1="13" x2="4.5" y2="13" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
           </g>
-          {renderSelectionOverlay(30, 30)}
+          <text
+            x="0"
+            y="-14"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9"
+            fontWeight="600"
+            fill={palette.inkMuted}
+          >
+            {node.label || `${sizeText} Elbow`}
+          </text>
+          {renderSelectionOverlay(34, 34)}
         </g>
       );
     }
 
-    case 'tm': {
-      const r = node.nominalSize >= 4 ? 26 : 22;
-      const blade = r - 8;
+    case 'tee': {
+      const accent = st.pressurized
+        ? st.zoneSolved === 'inlet'
+          ? palette.inletStroke
+          : palette.regStroke
+        : palette.strokeNeutral;
+      const sizeText = node.sizeOption || `${node.nominalSize || 6}"`;
       return (
         <g {...commonProps}>
           <g transform={rotTransform}>
+            {/* Generous transparent hit area for easy drag/select */}
+            <rect x="-18" y="-12" width="36" height="30" rx="6" fill="transparent" />
+            {/* Clean 3-port T-shaped pipe junction: left (-16,0), right (16,0), bottom (0,16) */}
+            <line x1="-16" y1="0" x2="16" y2="0" stroke={accent} strokeWidth="4" strokeLinecap="round" />
+            <line x1="0" y1="0" x2="0" y2="16" stroke={accent} strokeWidth="4" strokeLinecap="round" />
+            {/* Subtle weld ticks at the 3 port ends */}
+            <line x1="-13" y1="-4.5" x2="-13" y2="4.5" stroke={accent} strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="13" y1="-4.5" x2="13" y2="4.5" stroke={accent} strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="-4.5" y1="13" x2="4.5" y2="13" stroke={accent} strokeWidth="1.5" strokeLinecap="round" />
+            {/* Center branch junction dot */}
+            <circle cx="0" cy="0" r="3.8" fill={palette.surface} stroke={accent} strokeWidth="2" />
+          </g>
+          <text
+            x="0"
+            y="-14"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9"
+            fontWeight="600"
+            fill={palette.inkMuted}
+          >
+            {node.label || `${sizeText} Tee`}
+          </text>
+          {renderSelectionOverlay(34, 34)}
+        </g>
+      );
+    }
+
+    case 'tm':
+    case 'meter': {
+      const portSpan = (Number(node.nominalSize) || 4) < 4 ? 22 : 26;
+      const r = portSpan === 26 ? 20 : 16;
+      const blade = r - 6;
+      const isFlanged = isNodeFlanged(node);
+      const strokeCol = hasFlow ? palette.regStroke : palette.closedStroke;
+      const flowText = `${Number(st.flowLine || 0).toFixed(1)} m³/h`;
+      const pillW = Math.max(68, Math.ceil(flowText.length * 6.0 + 16));
+      const pillX = -pillW / 2;
+      return (
+        <g {...commonProps}>
+          <g transform={rotTransform}>
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={portSpan}
+              bodyHalfW={r}
+              flangeX={r + 3}
+              halfHeight={12}
+              stubStroke={strokeCol}
+              isDark={isDark}
+            />
             <circle
               cx="0"
               cy="0"
               r={r}
               fill={palette.surface}
-              stroke={hasFlow ? palette.regStroke : palette.closedStroke}
+              stroke={strokeCol}
               strokeWidth="2"
             />
             <g className={hasFlow ? 'turbine-spin' : 'turbine-stopped'}>
@@ -1450,8 +2216,8 @@ export default function PidNodeSvg({
                 y1={-blade}
                 x2="0"
                 y2={blade}
-                stroke={hasFlow ? palette.regStroke : palette.closedStroke}
-                strokeWidth="2.5"
+                stroke={strokeCol}
+                strokeWidth="2.4"
                 strokeLinecap="round"
               />
               <line
@@ -1459,17 +2225,17 @@ export default function PidNodeSvg({
                 y1="0"
                 x2={blade}
                 y2="0"
-                stroke={hasFlow ? palette.regStroke : palette.closedStroke}
-                strokeWidth="2.5"
+                stroke={strokeCol}
+                strokeWidth="2.4"
                 strokeLinecap="round"
               />
-              <circle cx="0" cy="0" r="4.5" fill={palette.ink} />
+              <circle cx="0" cy="0" r="4" fill={palette.ink} />
             </g>
           </g>
           <rect
-            x="-32"
+            x={pillX}
             y={-r - 28}
-            width="64"
+            width={pillW}
             height="22"
             rx="3"
             fill="#0F172A"
@@ -1478,14 +2244,14 @@ export default function PidNodeSvg({
           />
           <text
             x="0"
-            y={-r - 13}
+            y={-r - 13.5}
             textAnchor="middle"
             fontFamily="JetBrains Mono"
-            fontSize="10"
+            fontSize="9.5"
             fontWeight="600"
             fill={hasFlow ? '#34D399' : '#94A3B8'}
           >
-            {st.flowLine.toFixed(1)} m³/h
+            {flowText}
           </text>
           <text
             x="0"
@@ -1498,7 +2264,299 @@ export default function PidNodeSvg({
           >
             {node.label}
           </text>
-          {renderSelectionOverlay(r * 2 + 12, r * 2 + 36, -8)}
+          {renderSelectionOverlay(portSpan * 2 + 6, r * 2 + 36, -8)}
+        </g>
+      );
+    }
+
+    case 'diaphragm_meter': {
+      const isFlanged = isNodeFlanged(node);
+      const gradId = `diaph-grad-${node.id}`;
+      const accent = hasFlow
+        ? '#4F46E5'
+        : st.pressurized
+        ? '#6366F1'
+        : palette.closedStroke;
+      const sizeText = getCadSizeLabel(node);
+      const ratingText = node.gSize || node.rating || 'G-10';
+      const flowText = `${Number(st.flowLine || 0).toFixed(1)} m³/h`;
+      const pillW = Math.max(76, Math.ceil(18 + flowText.length * 6.0 + 10));
+      const pillX = -pillW / 2;
+      return (
+        <g {...commonProps}>
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={isDark ? '#1E293B' : '#F8FAFC'} />
+              <stop offset="100%" stopColor={isDark ? '#1E1B4B' : '#EEF2FF'} />
+            </linearGradient>
+          </defs>
+          <g transform={rotTransform}>
+            {/* Unified flange collars & horizontal manifold stubs at exact ±24 port span */}
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={24}
+              bodyHalfW={15}
+              flangeX={20.5}
+              halfHeight={9.5}
+              stubStroke={accent}
+              isDark={isDark}
+            />
+            {/* Top twin manifold bosses dropping from horizontal pipe line into meter top deck */}
+            <line x1="-15" y1="0" x2="-11" y2="0" stroke={accent} strokeWidth="2.2" />
+            <line x1="15" y1="0" x2="11" y2="0" stroke={accent} strokeWidth="2.2" />
+            <rect
+              x="-13.5"
+              y="-3"
+              width="5"
+              height="9"
+              rx="1"
+              fill={isDark ? '#312E81' : '#E0E7FF'}
+              stroke={accent}
+              strokeWidth="1.4"
+            />
+            <rect
+              x="8.5"
+              y="-3"
+              width="5"
+              height="9"
+              rx="1"
+              fill={isDark ? '#312E81' : '#E0E7FF'}
+              stroke={accent}
+              strokeWidth="1.4"
+            />
+            {/* Tapered twin-chamber Diaphragm Meter casing */}
+            <path
+              d="M -17 6 L 17 6 C 18.5 6, 19.5 7.2, 19 9 L 17.5 28 C 17.2 30.2, 15.8 31.5, 13.5 31.5 L -13.5 31.5 C -15.8 31.5, -17.2 30.2, -17.5 28 L -19 9 C -19.5 7.2, -18.5 6, -17 6 Z"
+              fill={`url(#${gradId})`}
+              stroke={accent}
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            {/* Center seam & lower twin bellows chamber ribs (pulsing gently on live flow) */}
+            <line
+              x1="-17.5"
+              y1="20.5"
+              x2="17.5"
+              y2="20.5"
+              stroke={accent}
+              strokeWidth="1"
+              opacity="0.4"
+            />
+            <g className={hasFlow ? 'diaphragm-pulse' : 'diaphragm-stopped'}>
+              <line x1="-10" y1="22.5" x2="-10" y2="29" stroke="#4F46E5" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="-5" y1="22.5" x2="-5" y2="29" stroke="#4F46E5" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="0" y1="22.5" x2="0" y2="29" stroke="#4F46E5" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="5" y1="22.5" x2="5" y2="29" stroke="#4F46E5" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="10" y1="22.5" x2="10" y2="29" stroke="#4F46E5" strokeWidth="1.5" strokeLinecap="round" />
+            </g>
+            {/* Compact D emblem badge on top manifold center */}
+            <rect
+              x="-6"
+              y="-6.5"
+              width="12"
+              height="11"
+              rx="2.5"
+              fill={isDark ? '#312E81' : '#EEF2FF'}
+              stroke={accent}
+              strokeWidth="1.2"
+            />
+            <text
+              x="0"
+              y="2"
+              textAnchor="middle"
+              fontFamily="Inter"
+              fontSize="8.5"
+              fontWeight="800"
+              fill={isDark ? '#C7D2FE' : '#4338CA'}
+            >
+              D
+            </text>
+          </g>
+
+          {/* Front Dark Slate Odometer Register Bezel — dynamically sized so large flows never clip */}
+          <rect
+            x={pillX}
+            y="6.5"
+            width={pillW}
+            height="14.5"
+            rx="3.5"
+            fill="#0F172A"
+            stroke={isDark ? '#4338CA' : '#334155'}
+            strokeWidth="0.9"
+          />
+          <circle
+            cx={pillX + 9}
+            cy="13.75"
+            r="2.8"
+            fill={hasFlow ? '#34D399' : '#64748B'}
+            className={hasFlow ? 'diaphragm-pulse' : ''}
+          />
+          <text
+            x={pillX + 16}
+            y="16.8"
+            textAnchor="start"
+            fontFamily="JetBrains Mono"
+            fontSize="8.8"
+            fontWeight="600"
+            fill={hasFlow ? '#38BDF8' : '#94A3B8'}
+          >
+            {flowText}
+          </text>
+
+          {/* Rating & Label */}
+          <text
+            x="0"
+            y="43"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9.5"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label || `${sizeText} ${ratingText} Diaphragm`}
+          </text>
+          {renderSelectionOverlay(54, 52, 12)}
+        </g>
+      );
+    }
+
+    case 'rotary_meter': {
+      const isFlanged = isNodeFlanged(node);
+      const gradId = `rotary-grad-${node.id}`;
+      const accent = hasFlow
+        ? '#0891B2'
+        : st.pressurized
+        ? '#06B6D4'
+        : palette.closedStroke;
+      const lobeFill = isDark ? '#164E63' : '#CCFBF1';
+      const lobeStroke = isDark ? '#22D3EE' : '#0E7490';
+      const sizeText = getCadSizeLabel(node);
+      const ratingText = node.gSize || node.rating || 'G-40';
+      const flowText = `${Number(st.flowLine || 0).toFixed(1)} m³/h`;
+      const textAreaW = Math.max(54, Math.ceil(flowText.length * 6.0));
+      const pillW = 4 + 16 + 6 + textAreaW + 8;
+      const pillX = -pillW / 2;
+      return (
+        <g {...commonProps}>
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={isDark ? '#0F172A' : '#FFFFFF'} />
+              <stop offset="100%" stopColor={isDark ? '#083344' : '#F0FDFA'} />
+            </linearGradient>
+          </defs>
+          <g transform={rotTransform}>
+            {/* Unified flange collars & horizontal end necks at exact ±24 port span */}
+            <FlangeEnds
+              flanged={isFlanged}
+              portSpan={24}
+              bodyHalfW={17}
+              flangeX={20.5}
+              halfHeight={11}
+              stubStroke={accent}
+              isDark={isDark}
+            />
+            {/* Heavy-duty RPD / Roots metallic casing */}
+            <rect
+              x="-17"
+              y="-14"
+              width="34"
+              height="28"
+              rx="7"
+              fill={`url(#${gradId})`}
+              stroke={accent}
+              strokeWidth="1.6"
+            />
+            {/* Twin figure-8 viewing window cutout */}
+            <path
+              d="M -13.5 0 A 7.2 7.2 0 1 1 -0.5 -4.4 A 7.2 7.2 0 1 1 13.5 0 A 7.2 7.2 0 1 1 0.5 4.4 A 7.2 7.2 0 1 1 -13.5 0 Z"
+              fill={isDark ? '#0B1120' : '#FFFFFF'}
+              stroke={accent}
+              strokeWidth="1"
+              opacity="0.9"
+            />
+            {/* Left Figure-8 Impeller Lobe (rotates clockwise when flowing) */}
+            <g transform="translate(-6.2, 0)">
+              <g className={hasFlow ? 'rotary-lobe-cw' : 'rotary-lobe-stopped'}>
+                <path
+                  d="M 0 -5.6 C 2.4 -5.6, 2.5 -1.4, 0.9 0 C 2.5 1.4, 2.4 5.6, 0 5.6 C -2.4 5.6, -2.5 1.4, -0.9 0 C -2.5 -1.4, -2.4 -5.6, 0 -5.6 Z"
+                  fill={lobeFill}
+                  stroke={lobeStroke}
+                  strokeWidth="1.15"
+                />
+                <circle cx="0" cy="0" r="1.5" fill={palette.ink} />
+              </g>
+            </g>
+            {/* Right Meshing Figure-8 Impeller Lobe (counter-rotates 90° out of phase) */}
+            <g transform="translate(6.2, 0)">
+              <g className={hasFlow ? 'rotary-lobe-ccw' : 'rotary-lobe-stopped'}>
+                <path
+                  d="M -5.6 0 C -5.6 -2.4, -1.4 -2.5, 0 -0.9 C 1.4 -2.5, 5.6 -2.4, 5.6 0 C 5.6 2.4, 1.4 2.5, 0 0.9 C -1.4 2.5, -5.6 2.4, -5.6 0 Z"
+                  fill={lobeFill}
+                  stroke={lobeStroke}
+                  strokeWidth="1.15"
+                />
+                <circle cx="0" cy="0" r="1.5" fill={palette.ink} />
+              </g>
+            </g>
+          </g>
+
+          {/* Top-Mounted Digital Index Head — dynamically sized so R badge & flow readout never collide */}
+          <rect
+            x={pillX}
+            y="-40"
+            width={pillW}
+            height="20"
+            rx="4"
+            fill="#0F172A"
+            stroke={isDark ? '#0E7490' : '#334155'}
+            strokeWidth="0.9"
+          />
+          {/* Left R emblem badge box (width=16, x=pillX+4) */}
+          <rect
+            x={pillX + 4}
+            y="-37.5"
+            width="16"
+            height="15"
+            rx="2.5"
+            fill={isDark ? '#164E63' : '#ECFEFF'}
+          />
+          <text
+            x={pillX + 12}
+            y="-27"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9"
+            fontWeight="800"
+            fill={isDark ? '#67E8F9' : '#0E7490'}
+          >
+            R
+          </text>
+          {/* Flow text strictly to the right of R badge (x=pillX+26, textAnchor="start") */}
+          <text
+            x={pillX + 26}
+            y="-27"
+            textAnchor="start"
+            fontFamily="JetBrains Mono"
+            fontSize="9"
+            fontWeight="600"
+            fill={hasFlow ? '#34D399' : '#94A3B8'}
+          >
+            {flowText}
+          </text>
+
+          {/* Label */}
+          <text
+            x="0"
+            y="28"
+            textAnchor="middle"
+            fontFamily="Inter"
+            fontSize="9.5"
+            fontWeight="600"
+            fill={palette.ink}
+          >
+            {node.label || `${sizeText} ${ratingText} Rotary`}
+          </text>
+          {renderSelectionOverlay(56, 62, -6)}
         </g>
       );
     }
@@ -1649,10 +2707,10 @@ export default function PidNodeSvg({
             </g>
           )}
 
-          {/* Label */}
+          {/* Label — positioned above vent cap so it stays clear of the host pipeline */}
           <text
             x="0"
-            y="42"
+            y={isOpen ? '-72' : '-32'}
             textAnchor="middle"
             fontFamily="Inter"
             fontSize="9.5"
