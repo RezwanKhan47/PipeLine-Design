@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useCmsStore } from '../../store/useCmsStore';
 
 const STANDARD_PIPE_SIZES = [1, 1.5, 2, 3, 4, 6, 8, 10, 12];
@@ -584,6 +584,17 @@ export default function ComponentPalette() {
     diaphragm_meter: 'G-10',
     rotary_meter: 'G-40',
   });
+  // Custom pointer-event drag preview (avoids Windows HTML5 native drag reverting to invisible white cursor)
+  const [dragGhost, setDragGhost] = useState(null); // { item, sizeLabel, x, y }
+  const dragGhostRef = useRef(null);
+  const dragCleanupRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      document.body.classList.remove('pid-dragging-copy');
+    };
+  }, []);
   const addNodeFromPalette = useCmsStore((s) => s.addNodeFromPalette);
   const setDraggingPaletteType = useCmsStore((s) => s.setDraggingPaletteType);
   const sensingDrawMode = useCmsStore((s) => s.sensingDrawMode);
@@ -626,14 +637,89 @@ export default function ComponentPalette() {
     };
   };
 
-  const handleDragStart = (e, item) => {
-    setDraggingPaletteType(item.type);
-    e.dataTransfer.setData('application/cms-node', JSON.stringify(buildPayload(item)));
-    e.dataTransfer.effectAllowed = 'copy';
-  };
+  const handleCardPointerDown = (e, item) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button, select, option, input')) return;
 
-  const handleDragEnd = () => {
-    setDraggingPaletteType(null);
+    const payload = buildPayload(item);
+    const sizeLabel =
+      payload.selectedSizeSpec?.value ||
+      selectedSizes[item.type] ||
+      item.defaultSize ||
+      '';
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+
+    const finishDrag = (dropEvent = null) => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      dragCleanupRef.current = null;
+      document.body.classList.remove('pid-dragging-copy');
+
+      if (active) {
+        setDraggingPaletteType(null);
+        setDragGhost(null);
+        if (dropEvent) {
+          window.dispatchEvent(
+            new CustomEvent('cms-palette-drag-drop', {
+              detail: {
+                clientX: dropEvent.clientX,
+                clientY: dropEvent.clientY,
+                payload,
+              },
+            })
+          );
+        } else {
+          window.dispatchEvent(new CustomEvent('cms-palette-drag-end'));
+        }
+      }
+    };
+
+    const onPointerMove = (moveEvt) => {
+      const dist = Math.hypot(moveEvt.clientX - startX, moveEvt.clientY - startY);
+      if (!active) {
+        if (dist < 5) return;
+        active = true;
+        setDraggingPaletteType(item.type);
+        document.body.classList.add('pid-dragging-copy');
+        setDragGhost({
+          item,
+          sizeLabel,
+          x: moveEvt.clientX,
+          y: moveEvt.clientY,
+        });
+      }
+      moveEvt.preventDefault();
+      if (dragGhostRef.current) {
+        dragGhostRef.current.style.transform = `translate3d(${moveEvt.clientX + 16}px, ${
+          moveEvt.clientY + 16
+        }px, 0)`;
+      }
+      window.dispatchEvent(
+        new CustomEvent('cms-palette-drag-move', {
+          detail: {
+            clientX: moveEvt.clientX,
+            clientY: moveEvt.clientY,
+            payload,
+          },
+        })
+      );
+    };
+
+    const onPointerUp = (upEvt) => finishDrag(upEvt);
+    const onPointerCancel = () => finishDrag(null);
+    const onKeyDown = (keyEvt) => {
+      if (keyEvt.key === 'Escape') finishDrag(null);
+    };
+
+    dragCleanupRef.current = () => finishDrag(null);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
   };
 
   const handleQuickAdd = (item) => {
@@ -763,9 +849,7 @@ export default function ComponentPalette() {
                 return (
                   <div
                     key={item.name}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, item)}
-                    onDragEnd={handleDragEnd}
+                    onPointerDown={(e) => handleCardPointerDown(e, item)}
                     onDoubleClick={() => handleQuickAdd(item)}
                     title={
                       isPipeMounted
@@ -896,6 +980,32 @@ export default function ComponentPalette() {
           </p>
         </div>
       </div>
+
+      {/* High-Contrast Floating Drag Ghost (follows pointer smoothly without OS HTML5 white cursor takeover) */}
+      {dragGhost && (
+        <div
+          ref={dragGhostRef}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            transform: `translate3d(${dragGhost.x + 16}px, ${dragGhost.y + 16}px, 0)`,
+            pointerEvents: 'none',
+            zIndex: 9999,
+          }}
+          className="bg-surface border-2 border-primary rounded-sm px-sm py-xs shadow-lg flex items-center gap-sm text-on-surface"
+        >
+          {dragGhost.item.icon}
+          <span className="font-label text-label-sm font-semibold whitespace-nowrap">
+            {dragGhost.item.name}
+          </span>
+          {dragGhost.sizeLabel && (
+            <span className="px-1.5 py-0.5 rounded-xs bg-primary-container text-on-primary-container font-mono text-[10px] font-semibold">
+              {dragGhost.sizeLabel}
+            </span>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

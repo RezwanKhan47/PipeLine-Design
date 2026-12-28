@@ -182,6 +182,7 @@ export default function SimulationCanvas({ physics }) {
   // In-memory Miro-style clipboard for Ctrl+C / Ctrl+V
   const clipboardRef = useRef({ nodes: [], edges: [], pasteCount: 0 });
   const wheelHandlerRef = useRef(null);
+  const paletteDragHandlersRef = useRef(null);
 
   // Active pointer interaction states
   const [interaction, setInteraction] = useState(null);
@@ -219,6 +220,7 @@ export default function SimulationCanvas({ physics }) {
     wireSrcNodeType: null,
     segmentEdgeId: null,
     segmentIndex: 0,
+    segmentOrientation: 'h',
     segmentPoints: [],
     tapEdgeId: null,
     tapHostEdgeId: null,
@@ -231,6 +233,59 @@ export default function SimulationCanvas({ physics }) {
   useEffect(() => {
     setFitBounds(computeNodesBounds(sim.nodes));
   }, [sim.lastSyncedAt]);
+
+  // Lock high-contrast SVG cursor on document.body during ANY active canvas drag so OS white cursor never flickers in Light Mode
+  useEffect(() => {
+    const classes = [
+      'pid-dragging-active',
+      'pid-dragging-copy',
+      'pid-dragging-wire',
+      'pid-dragging-ns',
+      'pid-dragging-ew',
+    ];
+    document.body.classList.remove(...classes);
+
+    if (
+      interaction === 'drag-nodes' ||
+      interaction === 'pan' ||
+      interaction === 'rotate-node' ||
+      interaction === 'tap-drag' ||
+      interaction === 'label-drag'
+    ) {
+      document.body.classList.add(
+        interaction === 'drag-nodes' && altPressed
+          ? 'pid-dragging-copy'
+          : 'pid-dragging-active'
+      );
+    } else if (interaction === 'wire-drag') {
+      document.body.classList.add('pid-dragging-wire');
+    } else if (interaction === 'segment-drag') {
+      document.body.classList.add(
+        dragOrigin.current.segmentOrientation === 'h'
+          ? 'pid-dragging-ns'
+          : 'pid-dragging-ew'
+      );
+    }
+
+    return () => {
+      document.body.classList.remove(...classes);
+    };
+  }, [interaction, altPressed]);
+
+  // Receive custom pointer-event drags from ComponentPalette (avoids native HTML5 drag OS white cursor)
+  useEffect(() => {
+    const onMove = (e) => paletteDragHandlersRef.current?.onMove(e.detail);
+    const onDrop = (e) => paletteDragHandlersRef.current?.onDrop(e.detail);
+    const onEnd = () => paletteDragHandlersRef.current?.onEnd();
+    window.addEventListener('cms-palette-drag-move', onMove);
+    window.addEventListener('cms-palette-drag-drop', onDrop);
+    window.addEventListener('cms-palette-drag-end', onEnd);
+    return () => {
+      window.removeEventListener('cms-palette-drag-move', onMove);
+      window.removeEventListener('cms-palette-drag-drop', onDrop);
+      window.removeEventListener('cms-palette-drag-end', onEnd);
+    };
+  }, []);
 
   // Clear sensing draft when exiting sensing draw mode
   useEffect(() => {
@@ -618,6 +673,7 @@ export default function SimulationCanvas({ physics }) {
       clientY: e.clientY,
       segmentEdgeId: edge.id,
       segmentIndex: handle.segIndex,
+      segmentOrientation: handle.orientation,
       segmentPoints: points.map((p) => ({ x: p.x, y: p.y })),
       historyPushed: false,
       moved: false,
@@ -1330,6 +1386,77 @@ export default function SimulationCanvas({ physics }) {
     }
   };
 
+  const dropPaletteItemAtClient = (item, clientX, clientY) => {
+    if (!item) return;
+    const pt = clientToWorld(clientX, clientY);
+    // PG, Relief Valve, Purging Point (and Offtake) mount directly on top of a pipeline when dropped near one!
+    if (PIPE_TAP_WIRE_TYPES.has(item.type)) {
+      const tap = findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 54, {
+        processOnly: true,
+      });
+      if (tap) {
+        const mountPos = computePipeMountPosition(item.type, tap, pt);
+        addNodeFromPalette(item, mountPos.x, mountPos.y, {
+          edgeId: tap.edgeId,
+          t: clampTapT(tap.t),
+        });
+        return;
+      }
+    }
+    const nominalSize =
+      item.selectedSizeSpec?.nominalSize ?? item.defaultSize ?? item.nominalSize ?? 4;
+    const dropPos = sim.gridSnap
+      ? snapNodeToPortGrid(
+          { type: item.type, nominalSize, rotation: 0 },
+          pt.x,
+          pt.y,
+          20
+        )
+      : { x: Math.round(pt.x), y: Math.round(pt.y) };
+    addNodeFromPalette(item, dropPos.x, dropPos.y);
+  };
+
+  paletteDragHandlersRef.current = {
+    onMove: ({ clientX, clientY, payload }) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const inside =
+        rect &&
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom;
+      if (inside && payload && PIPE_TAP_WIRE_TYPES.has(payload.type)) {
+        const pt = clientToWorld(clientX, clientY);
+        const tap = findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 54, {
+          processOnly: true,
+        });
+        if (tap) {
+          const mountPos = computePipeMountPosition(payload.type, tap, pt);
+          setPipeMountPreview({ tap, mountPos, nodeType: payload.type });
+          return;
+        }
+      }
+      setPipeMountPreview(null);
+    },
+    onDrop: ({ clientX, clientY, payload }) => {
+      setPipeMountPreview(null);
+      setDraggingPaletteType(null);
+      const rect = containerRef.current?.getBoundingClientRect();
+      const inside =
+        rect &&
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom;
+      if (!inside || !payload) return;
+      dropPaletteItemAtClient(payload, clientX, clientY);
+    },
+    onEnd: () => {
+      setPipeMountPreview(null);
+      setDraggingPaletteType(null);
+    },
+  };
+
   const handleDragOver = (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1365,30 +1492,7 @@ export default function SimulationCanvas({ physics }) {
     if (!raw) return;
     try {
       const item = JSON.parse(raw);
-      const pt = clientToWorld(e.clientX, e.clientY);
-      // PG, Relief Valve, Purging Point (and Offtake) mount directly on top of a pipeline when dropped near one!
-      if (PIPE_TAP_WIRE_TYPES.has(item.type)) {
-        const tap = findNearestPipeTap(pt, sim.edges, nodeMap, edgeMap, 54, {
-          processOnly: true,
-        });
-        if (tap) {
-          const mountPos = computePipeMountPosition(item.type, tap, pt);
-          addNodeFromPalette(item, mountPos.x, mountPos.y, {
-            edgeId: tap.edgeId,
-            t: clampTapT(tap.t),
-          });
-          return;
-        }
-      }
-      const dropPos = sim.gridSnap
-        ? snapNodeToPortGrid(
-            { type: item.type, nominalSize: item.nominalSize, rotation: 0 },
-            pt.x,
-            pt.y,
-            20
-          )
-        : { x: Math.round(pt.x), y: Math.round(pt.y) };
-      addNodeFromPalette(item, dropPos.x, dropPos.y);
+      dropPaletteItemAtClient(item, e.clientX, e.clientY);
     } catch {
       // ignore
     }

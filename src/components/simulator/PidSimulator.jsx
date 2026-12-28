@@ -40,7 +40,7 @@ export default function PidSimulator() {
   );
 
   return (
-    <div className="flex-1 min-h-0 flex overflow-hidden">
+    <div className="pid-simulator-shell flex-1 min-h-0 flex overflow-hidden">
       <ComponentPalette />
       <SimulationCanvas physics={physics} />
       <RightSidebar physics={physics} />

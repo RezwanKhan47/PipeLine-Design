@@ -897,7 +897,8 @@ export default function PidNodeSvg({
             <g
               key={portKey}
               transform={`translate(${port.lx.toFixed(1)}, ${port.ly.toFixed(1)})`}
-              style={{ cursor: 'crosshair', pointerEvents: 'all' }}
+              className="pid-cursor-wire"
+              style={{ pointerEvents: 'all' }}
               onPointerEnter={() => setHoveredPortId(port.id)}
               onPointerLeave={() => setHoveredPortId(null)}
               onPointerDown={(e) => {

@@ -274,10 +274,8 @@ export default function PidWireSvg({
       {edge.sourceTap?.edgeId && (
         <g
           transform={`translate(${srcPort.x.toFixed(1)}, ${srcPort.y.toFixed(1)})`}
-          style={{
-            cursor: selected ? 'grab' : 'pointer',
-            pointerEvents: 'all',
-          }}
+          className={selected ? 'pid-cursor-grab' : 'pid-cursor-pointer'}
+          style={{ pointerEvents: 'all' }}
           onPointerDown={(e) => {
             e.stopPropagation();
             onSelect?.(edge.id);
@@ -312,7 +310,8 @@ export default function PidWireSvg({
       {shouldShowLabel && labelPt && (
         <g
           transform={`translate(${labelPt.x.toFixed(1)}, ${labelPt.y.toFixed(1)})`}
-          style={{ cursor: 'grab', pointerEvents: 'all' }}
+          className="pid-cursor-grab"
+          style={{ pointerEvents: 'all' }}
           onPointerDown={(e) => {
             e.stopPropagation();
             onSelect?.(edge.id);
@@ -374,10 +373,8 @@ export default function PidWireSvg({
           <g
             key={`${edge.id}-h-${h.segIndex}`}
             transform={`translate(${h.x}, ${h.y})`}
-            style={{
-              cursor: h.orientation === 'h' ? 'ns-resize' : 'ew-resize',
-              pointerEvents: 'all',
-            }}
+            className={h.orientation === 'h' ? 'pid-cursor-ns' : 'pid-cursor-ew'}
+            style={{ pointerEvents: 'all' }}
             onPointerDown={(e) => {
               e.stopPropagation();
               onSegmentPointerDown?.(e, edge, h, points);
